@@ -1,0 +1,9 @@
+一个 tif 是一个80*80的浮点数矩阵，表示总降水量，单位m。
+数数据来自 GEE 的 ERA5-Land Hourly - ECMWF Climate Reanalysis  波段 ： total_precipitation
+时间步长：1h
+空间范围：东经，107-117，北纬，25-35。
+时间范围：2020-07-01 00:00:00 到 2021-06-30 23:00:00。
+投影方式：EPSG:3857
+
+
+
