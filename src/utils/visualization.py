@@ -10,12 +10,9 @@ from pathlib import Path
 import matplotlib
 matplotlib.use('Agg')  # 非交互式后端
 
-# 配置中文字体
-import platform
-if platform.system() == 'Windows':
-    plt.rcParams['font.sans-serif'] = ['Microsoft YaHei', 'SimHei', 'Arial Unicode MS']
-else:
-    plt.rcParams['font.sans-serif'] = ['WenQuanYi Micro Hei', 'DejaVu Sans']
+# 字体设置：默认用通用 sans-serif，避免跨平台中文字体问题
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['font.sans-serif'] = ['DejaVu Sans', 'Arial', 'Liberation Sans']
 plt.rcParams['axes.unicode_minus'] = False  # 解决负号显示问题
 
 
@@ -58,7 +55,7 @@ def visualize_prediction(
     input_last_precip = input_seq[-1, 0]
     vmax_in = float(np.max(input_last_precip)) if np.isfinite(input_last_precip).any() else 1.0
     im = axes[0, 0].imshow(input_last_precip, cmap='viridis', vmin=0, vmax=vmax_in)
-    axes[0, 0].set_title(f'最后输入帧 (t={0})', fontsize=12)
+    axes[0, 0].set_title('Last input frame (t=0)', fontsize=12)
     axes[0, 0].axis('off')
     axes[1, 0].axis('off')
     axes[2, 0].axis('off')
@@ -69,18 +66,18 @@ def visualize_prediction(
         
         # 真实值
         im = axes[0, col].imshow(target_seq[t, 0], cmap='viridis', vmin=0, vmax=target_seq.max())
-        axes[0, col].set_title(f'真实 (t+{t+1}h)', fontsize=12)
+        axes[0, col].set_title(f'Truth (t+{t+1}h)', fontsize=12)
         axes[0, col].axis('off')
         
         # 预测值
         axes[1, col].imshow(pred_seq[t, 0], cmap='viridis', vmin=0, vmax=target_seq.max())
-        axes[1, col].set_title(f'预测 (t+{t+1}h)', fontsize=12)
+        axes[1, col].set_title(f'Prediction (t+{t+1}h)', fontsize=12)
         axes[1, col].axis('off')
         
         # 误差
         error = np.abs(target_seq[t, 0] - pred_seq[t, 0])
         axes[2, col].imshow(error, cmap='hot', vmin=0, vmax=error.max())
-        axes[2, col].set_title(f'误差 (t+{t+1}h)', fontsize=12)
+        axes[2, col].set_title(f'Abs. error (t+{t+1}h)', fontsize=12)
         axes[2, col].axis('off')
     
     plt.colorbar(im, ax=axes, fraction=0.02, pad=0.04)

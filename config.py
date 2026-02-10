@@ -14,7 +14,7 @@ PATH_CONFIG = {
 # ==================== 数据集配置 ====================
 DATA_CONFIG = {
     # 数据划分（按自然月）
-    'train_months': 8,
+    'train_months': 12,
     'val_months': 2,
     'test_months': 2,
     # 时间窗口
@@ -40,10 +40,11 @@ TRAIN_CONFIG = {
 # ==================== 训练配置（模型覆盖）====================
 TRAIN_OVERRIDES = {
     'unet_lstm': {
-        'batch_size': 1,
-        'learning_rate': 1e-3,
-        'weight_decay': 1e-3,
-        'gradient_accumulation_steps': 1,
+        'batch_size': 2,  # 原来 16 容易在 UNet_LSTM 峰值处 OOM
+        'learning_rate': 5e-4,
+        'weight_decay': 5e-4,
+        # 用梯度累积保持等效 batch（2*8≈16）
+        'gradient_accumulation_steps': 8,
     },
     'convlstm': {
         'batch_size': 8,
@@ -70,8 +71,10 @@ TRAIN_OVERRIDES = {
 # 只保留各模型 get_model() 真正使用的参数
 MODEL_CONFIGS = {
     'unet_lstm': {
-        'feature_dim': 32,
-        'lstm_hidden': 64,
+        'feature_dim': 128,
+        'lstm_hidden': 128,   # 256 会更吃显存/算力，这里先更稳
+        'bottleneck_dim': 64, # 新增：进入 LSTM 前降维
+        'pooling': 'gap',     # 新增：全局平均池化
     },
     'convlstm': {
         'hidden_dim': 64,
