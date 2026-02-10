@@ -65,6 +65,13 @@ TRAIN_OVERRIDES = {
         'early_stop_patience': 15,
         'gradient_accumulation_steps': 1,
     },
+    'deep_rain': {
+        'batch_size': 4,
+        'learning_rate': 1e-3,
+        'weight_decay': 1e-4,
+        'early_stop_patience': 10,
+        'gradient_accumulation_steps': 1,
+    },
 }
 
 # ==================== 模型结构配置 ====================
@@ -90,6 +97,11 @@ MODEL_CONFIGS = {
         'num_layers': 4,
         'dim_feedforward': 512,
         'dropout': 0.1,
+    },
+    'deep_rain': {
+        'base_channels': 32,
+        'convlstm_hidden_dims': [64, 128, 64],
+        'kernel_size': 3,
     },
 }
 

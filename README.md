@@ -11,10 +11,11 @@
 
 ## 🌟 项目特点
 
-- **多模型支持**: 集成 ConvLSTM、3D CNN、U-Net+LSTM、Transformer 四种主流架构
+- **5种先进模型**: 集成 ConvLSTM、3D CNN、U-Net+LSTM、Transformer、**DeepRain** 五种主流架构
+- **论文复现**: DeepRain 基于 Kim et al. 2017 论文完整实现 Encoder-ConvLSTM-Decoder 架构
 - **智能缓存**: 首次运行自动预处理并缓存数据，显著提升训练效率
 - **时间特征工程**: 内置月份、日期、小时的周期编码，增强模型时序建模能力
-- **配置驱动**: 统一配置管理，一键切换实验参数
+- **统一配置**: 所有模型使用集中配置管理 (`config.py`)，一键切换实验参数
 - **完整评估**: MSE、RMSE、MAE、相关系数等多维度性能评估
 - **可视化监控**: 自动生成训练曲线和预测结果对比图
 
@@ -32,7 +33,8 @@ Precipitation/
 │   │   ├── convlstm.py              # ConvLSTM 模型
 │   │   ├── conv3d.py                # 3D CNN 模型
 │   │   ├── unet_lstm.py             # U-Net + LSTM 模型
-│   │   └── transformer.py           # Transformer 模型
+│   │   ├── transformer.py           # Transformer 模型
+│   │   └── deep_rain.py             # DeepRain 模型（论文复现）
 │   ├── trainer/                     # 训练器
 │   │   └── trainer.py               # 通用训练器类（优化版）
 │   └── utils/                       # 工具函数
@@ -45,8 +47,12 @@ Precipitation/
 │   │   └── train_conv3d.py          # 3D CNN 训练脚本
 │   ├── unet_lstm/                   # U-Net + LSTM 实验
 │   │   └── train_unet_lstm.py       # U-Net + LSTM 训练脚本
-│   └── transformer/                 # Transformer 实验
-│       └── train_transformer.py     # Transformer 训练脚本
+│   ├── transformer/                 # Transformer 实验
+│   │   └── train_transformer.py     # Transformer 训练脚本
+│   └── deep_rain/                   # DeepRain 实验
+│       ├── train_deeprain.py        # DeepRain 训练脚本
+│       ├── README.md                # DeepRain 模型说明
+│       └── MODEL_STRUCTURE.md       # 架构详细文档
 ├── config.py                        # 集中配置文件
 ├── 文件检验/                        # 数据检验工具
 │   └── 时间完整性检验.py            # 检验 TIF 文件完整性
@@ -58,7 +64,7 @@ Precipitation/
 ## 主要特性
 
 ### ✨ 核心功能
-- **多种深度学习模型**: ConvLSTM、3D CNN、U-Net + LSTM、Transforma
+- **5种深度学习模型**: ConvLSTM、3D CNN、U-Net + LSTM、Transformer、**DeepRain (论文复现)**
 - **智能缓存机制**: 首次运行自动预处理并缓存数据，大幅提升后续训练速度
 - **时间特征支持**: 可选择添加月份、日期、小时的周期编码特征
 - **集中配置管理**: 统一的 `config.py` 配置文件，便于调整各种参数
@@ -107,6 +113,28 @@ Precipitation/
 - **优势**: 自注意力机制捕捉长距离依赖，全局上下文建模
 - **参数量**: 约 80-120 MB
 - **适用场景**: 需要建模复杂时空依赖关系的高精度预测
+
+### 5. DeepRain ⭐ (论文复现)
+- **架构**: Encoder-ConvLSTM-Decoder + 自回归预测
+- **论文来源**: Kim et al. 2017 "DeepRain: ConvLSTM Network for Precipitation Prediction"
+- **优势**: 结合空间编码器、ConvLSTM 时序建模和自回归预测机制
+- **参数量**: 约 2.2M (~8 MB)
+- **特点**: 
+  - 3层 CNN 编码器提取空间特征
+  - 多层 ConvLSTM [64, 128, 64] 建模时序依赖
+  - 转置卷积解码器重建降水场
+  - 自回归预测：将预测结果作为下一步输入
+- **适用场景**: 需要长期时序预测和多通道输入（降水+时间特征）的场景
+
+## 模型对比
+
+| 模型 | 参数量 | Batch Size | Learning Rate | 特点 | 推荐场景 |
+|------|--------|-----------|---------------|------|----------|
+| 3D CNN | ~0.6M | 8 | 1e-3 | 训练快速 | 快速原型 |
+| ConvLSTM | ~1.2M | 8 | 1e-3 | 时空建模 | 短期预测 |
+| **DeepRain** | **~2.2M** | **4** | **1e-3** | **论文架构** | **长期预测** |
+| Transformer | ~2.8M | 4 | 1e-4 | 自注意力 | 复杂依赖 |
+| U-Net+LSTM | ~3.5M | 2 | 5e-4 | 精细空间 | 高精度预测 |
 
 ## 配置说明
 
@@ -181,6 +209,12 @@ python train_unet_lstm.py
 ```powershell
 cd experiments\transformer
 python train_transformer.py
+```
+
+#### DeepRain (论文复现)
+```powershell
+cd experiments\deep_rain
+python train_deeprain.py
 ```
 
 ### 3. 训练参数说明
@@ -261,7 +295,23 @@ A: 尝试降低学习率，增加正则化，或使用数据增强
 3. **多尺度预测**: 同时预测不同时间尺度
 4. **集成学习**: 结合多个模型的预测结果
 5. **物理约束**: 引入降水物理方程作为损失项
+6. **更多论文复现**: 持续集成最新的时空预测模型
 
-## 作者
+## 参考文献
 
-项目创建日期: 2026-02-09
+- Kim et al. (2017). "DeepRain: ConvLSTM Network for Precipitation Prediction using Multichannel Radar Data"
+- Shi et al. (2015). "Convolutional LSTM Network: A Machine Learning Approach for Precipitation Nowcasting"
+
+## 更新日志
+
+- **2026-02-11**: 添加 DeepRain 模型（基于 Kim et al. 2017 论文完整复现）
+- **2026-02-10**: 优化配置系统，所有模型使用统一配置管理
+- **2026-02-09**: 项目创建，集成4种基础模型
+
+## 许可证
+
+MIT License
+
+## 联系方式
+
+如有问题或建议，欢迎提交 Issue 或 Pull Request。
