@@ -427,7 +427,10 @@ def visualize_intensity_metrics(
     n_output: int = 12
 ):
     """
-    可视化按降水强度分类的指标
+    可视化按降水强度分类的指标 - 多模型横向对比
+
+    设计：每个模型一个子图，横向排列成一行
+    每个子图内展示4条曲线：无雨/小雨/中雨/大雨的MAE变化
 
     Args:
         intensity_dict: {model_name: intensity_metrics}
@@ -436,58 +439,84 @@ def visualize_intensity_metrics(
     """
     print("\n生成降水强度分类图表...")
 
+    if not intensity_dict:
+        print("⚠ 没有可用的强度数据，跳过生成")
+        return
+
     hours = list(range(1, n_output + 1))
 
-    fig, axes = plt.subplots(2, 2, figsize=(16, 12))
-    fig.suptitle('按降水强度分类的预测准确性', fontsize=16, fontweight='bold')
-
+    # 强度类别定义
     categories = ['no_rain', 'light_rain', 'moderate_rain', 'heavy_rain']
     category_labels = [
-        '无雨 (<0.01 变换后)',
-        '小雨 (<2.5mm/h)',
-        '中雨 (2.5-10mm/h)',
-        '大雨 (>10mm/h)'
+        '无雨',
+        '小雨(<2.5mm/h)',
+        '中雨(2.5-10mm/h)',
+        '大雨(>10mm/h)'
     ]
     colors = ['#808080', '#90EE90', '#FFD700', '#FF6347']
 
-    # 只展示第一个模型的强度分析（如果有多个模型）
-    model_name = list(intensity_dict.keys())[0]
-    data = intensity_dict[model_name]
+    # 默认展示Correlation指标（相关系数，反映预测一致性）
+    metric_name = 'corr'
 
-    metrics_names = ['mse', 'mae', 'corr', 'count']
-    titles = ['MSE by Intensity', 'MAE by Intensity', 'Correlation by Intensity', 'Sample Count by Intensity']
+    model_names = list(intensity_dict.keys())
+    n_models = len(model_names)
 
-    for idx, (metric_name, title) in enumerate(zip(metrics_names, titles)):
-        ax = axes[idx // 2, idx % 2]
+    # 动态调整图片大小：每个模型6英寸宽
+    fig_width = max(6 * n_models, 12)
+    fig_height = 5
 
+    # 创建子图：1行N列，共享Y轴便于对比
+    fig, axes = plt.subplots(1, n_models, figsize=(fig_width, fig_height), sharey=True)
+    fig.suptitle(f'按降水强度分类的逐小时预测准确性（指标：{metric_name.upper()}）',
+                 fontsize=16, fontweight='bold', y=0.98)
+
+    # 处理单模型情况（axes不是数组）
+    if n_models == 1:
+        axes = [axes]
+
+    # 为每个模型绘制子图
+    for ax, model_name in zip(axes, model_names):
+        data = intensity_dict[model_name]
+
+        # 绘制4条强度曲线
         for cat_idx, (category, label) in enumerate(zip(categories, category_labels)):
-            if category in data:
-                values = []
-                for h in hours:
-                    hour_key = f'hour_{h}'
-                    if hour_key in data[category]:
-                        values.append(data[category][hour_key][metric_name])
-                    else:
-                        values.append(0)
+            values = []
+            for h in hours:
+                hour_key = f'hour_{h}'
+                # 安全获取数据，缺失时用0
+                value = data.get(category, {}).get(hour_key, {}).get(metric_name, 0.0)
+                values.append(value)
 
-                ax.plot(hours, values,
-                       label=label,
-                       color=colors[cat_idx],
-                       linewidth=2.5,
-                       marker='o',
-                       markersize=8)
+            ax.plot(hours, values,
+                   label=label,
+                   color=colors[cat_idx],
+                   linewidth=2.2,
+                   marker='o',
+                   markersize=5,
+                   alpha=0.9)
 
-        ax.set_xlabel('预测小时', fontsize=12, fontweight='bold')
-        ax.set_ylabel(metric_name.upper(), fontsize=12, fontweight='bold')
-        ax.set_title(title, fontsize=13, fontweight='bold')
-        ax.grid(True, alpha=0.3, linestyle='--')
-        ax.legend(loc='best', fontsize=9, framealpha=0.9)
+        # 子图样式
+        ax.set_title(model_name.upper(), fontsize=13, fontweight='bold')
+        ax.set_xlabel('预测小时', fontsize=11, fontweight='bold')
+        ax.grid(True, alpha=0.3, linestyle='--', linewidth=0.8)
         ax.set_xticks(hours)
 
-        if metric_name == 'count':
-            ax.set_yscale('log')
+        # 只在第一个子图添加Y轴标签
+        if ax == axes[0]:
+            ax.set_ylabel(metric_name.upper(), fontsize=11, fontweight='bold')
 
-    plt.tight_layout()
+    # 统一图例放在图外右侧
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels,
+              loc='center left',
+              bbox_to_anchor=(1.0, 0.5),
+              fontsize=10,
+              framealpha=0.95,
+              title='降水强度',
+              title_fontsize=11)
+
+    # 调整布局，为右侧图例留出空间
+    plt.tight_layout(rect=[0, 0, 0.92, 0.96])
     plt.savefig(save_path, dpi=300, bbox_inches='tight')
     plt.close()
     print(f"✓ 保存降水强度分类图表: {save_path}")

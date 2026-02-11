@@ -77,10 +77,10 @@ TRAIN_OVERRIDES = {
 # 只保留各模型 get_model() 真正使用的参数
 MODEL_CONFIGS = {
     'unet_lstm': {
-        'feature_dim': 128,
-        'lstm_hidden': 128,   # 256 会更吃显存/算力，这里先更稳
-        'bottleneck_dim': 64, # 新增：进入 LSTM 前降维
-        'pooling': 'gap',     # 新增：全局平均池化
+        'feature_dim': 64,        # 降低特征维度以减少复杂度
+        'lstm_hidden': 64,      # 降低LSTM隐藏维度
+        'bottleneck_dim': 32,   # 降低瓶颈维度
+        'pooling': 'gap',       # 保持全局平均池化
     },
     'convlstm': {
         'hidden_dim': 64,
