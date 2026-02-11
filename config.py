@@ -40,11 +40,10 @@ TRAIN_CONFIG = {
 # ==================== 训练配置（模型覆盖）====================
 TRAIN_OVERRIDES = {
     'unet_lstm': {
-        'batch_size': 2,  # 原来 16 容易在 UNet_LSTM 峰值处 OOM
-        'learning_rate': 5e-4,
-        'weight_decay': 5e-4,
-        # 用梯度累积保持等效 batch（2*8≈16）
-        'gradient_accumulation_steps': 8,
+        'batch_size': 8,  # 统一为 ConvLSTM 的配置
+        'learning_rate': 1e-3,  # 统一为 ConvLSTM 的配置
+        'weight_decay': 1e-5,  # 统一为 ConvLSTM 的配置
+        'gradient_accumulation_steps': 1,  # 统一为 ConvLSTM 的配置
     },
     'convlstm': {
         'batch_size': 8,
@@ -59,9 +58,9 @@ TRAIN_OVERRIDES = {
         'gradient_accumulation_steps': 1,
     },
     'transformer': {
-        'batch_size': 4,
-        'learning_rate': 1e-4,
-        'weight_decay': 1e-5,
+        'batch_size': 8,  # 统一为 ConvLSTM 的配置
+        'learning_rate': 1e-3,  # 统一为 ConvLSTM 的配置
+        'weight_decay': 1e-5,  # 统一为 ConvLSTM 的配置
         'early_stop_patience': 15,
         'gradient_accumulation_steps': 1,
     },

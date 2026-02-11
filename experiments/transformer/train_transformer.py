@@ -72,16 +72,17 @@ def main():
     # ==================== 训练设置 ====================
     criterion = nn.MSELoss()
 
-    # Transformer 推荐 AdamW + 余弦退火
-    optimizer = torch.optim.AdamW(
+    # 统一使用 Adam 优化器，与 ConvLSTM 保持一致
+    optimizer = torch.optim.Adam(
         model.parameters(),
         lr=train_cfg['learning_rate'],
         weight_decay=train_cfg['weight_decay'],
     )
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
         optimizer,
-        T_max=train_cfg['epochs'],
-        eta_min=1e-6,
+        mode='min',
+        factor=0.5,
+        patience=5
     )
 
     # ==================== 开始训练 ====================
