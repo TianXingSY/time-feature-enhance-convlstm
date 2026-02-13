@@ -62,54 +62,110 @@ python evaluate_hourly.py --model all --batch_size 16
 # 指定计算设备
 python evaluate_hourly.py --model all --device cuda
 python evaluate_hourly.py --model all --device cpu
+
+# 指定散点图使用的样本时间戳（新增）
+python evaluate_hourly.py --model all --sample_timestamp 2020080512
 ```
+
+### 参数说明
+
+- `--model`: 要评估的模型
+  - `all` - 评估所有模型
+  - 单个模型名，如 `convlstm`
+  - 多个模型，用逗号分隔，如 `convlstm,transformer`
+- `--batch_size`: 批大小（默认: 8）
+- `--device`: 计算设备（默认: auto，自动选择）
+  - `auto` - 自动选择（优先GPU）
+  - `cuda` - 使用GPU
+  - `cpu` - 使用CPU
+- `--sample_timestamp`: 散点图使用的样本时间戳（默认: 2020070723）
+  - 格式: YYYYMMDDHH
+  - 例如: 2020070723 表示 2020年7月7日23时
 
 ---
 
 ## 输出结果
 
-### 目录结构
+### 目录结构（已优化分类）
 
 ```
 evaluation/
 └── results/
-    ├── comparison_hourly_metrics.png           # 多模型对比图
-    ├── hourly_metrics_average.png              # 平均状况图
-    ├── hourly_metrics_best.png                 # 最佳状况图
-    ├── hourly_metrics_worst.png                # 最差状况图
-    ├── hourly_metrics_std.png                  # 标准差图
-    ├── intensity_based_metrics.png             # 降水强度分类图
-    ├── evaluation_summary.json                 # 汇总结果（JSON）
-    ├── convlstm/
-    │   ├── hourly_metrics.json                 # 详细指标
-    │   └── sample_predictions/                 # 样例预测图
-    │       ├── sample_1.png
-    │       ├── sample_2.png
-    │       └── ...
-    ├── transformer/
-    │   ├── ...
+    ├── comparison_charts/                      # 📊 多模型对比图表
+    │   └── hourly_metrics_comparison.png
+    │
+    ├── statistics_charts/                      # 📈 统计分析图表
+    │   ├── hourly_metrics_average.png          # 平均状况图
+    │   ├── hourly_metrics_best.png             # 最佳状况图
+    │   ├── hourly_metrics_worst.png            # 最差状况图
+    │   └── hourly_metrics_std.png              # 标准差图
+    │
+    ├── intensity_charts/                       # 🌧️ 降水强度分类图表
+    │   └── intensity_based_metrics.png
+    │
+    ├── scatter_plots/                          # 📉 散点图（新增）
+    │   └── scatter_plot_{timestamp}.png        # 真实值vs预测值散点图
+    │
+    ├── sample_predictions/                     # 🖼️ 样例预测可视化
+    │   ├── convlstm/
+    │   │   ├── sample_1.png
+    │   │   ├── sample_2.png
+    │   │   └── ...
+    │   ├── transformer/
+    │   │   └── ...
+    │   └── ...
+    │
+    ├── evaluation_summary.json                 # 📄 汇总结果（JSON）
+    ├── convlstm_metrics.json                   # 📄 各模型详细指标
+    ├── transformer_metrics.json
     └── ...
 ```
 
 ### 生成的图表
 
-#### 1. 多模型对比图 (`comparison_hourly_metrics.png`)
+#### 1. 多模型对比图 (`comparison_charts/hourly_metrics_comparison.png`)
 - 4个子图展示 MSE、RMSE、MAE、Correlation
 - 不同模型使用不同的线型和颜色
 - X轴：预测小时（1-12）
 - Y轴：对应指标值
 
-#### 2. 统计分析图（4张）
+#### 2. 统计分析图（4张，保存在 `statistics_charts/`）
 - `hourly_metrics_average.png` - 平均性能
 - `hourly_metrics_best.png` - 最佳性能
 - `hourly_metrics_worst.png` - 最差性能
 - `hourly_metrics_std.png` - 标准差（波动性）
 
-#### 3. 降水强度分类图 (`intensity_based_metrics.png`)
+#### 3. 降水强度分类图 (`intensity_charts/intensity_based_metrics.png`)
 - 展示不同强度降水的预测准确性
 - 4条曲线分别代表无雨、小雨、中雨、大雨
 
-#### 4. 样例预测图 (`sample_predictions/*.png`)
+#### 4. 散点图（新增！`scatter_plots/scatter_{model}_{timestamp}.png`）
+- **功能**: 对比真实值与预测值的关系，分析预测偏差
+- **设计**: 每个模型单独生成一张2×2散点图
+- **滑动窗口逻辑**: 
+  - 固定选择测试集中的**目标时刻T**作为真实值锚点
+  - 从测试集中收集对该时刻的不同时长预测：
+    - 🔵 蓝色：提前1小时预测（样本i的t+1位置）
+    - 🟠 橙色：提前6小时预测（样本i-5的t+6位置）
+    - 🟢 绿色：提前12小时预测（样本i-11的t+12位置）
+  - 所有预测针对同一个真实值T
+- **布局**: 4个子图
+  - 左上：所有降水
+  - 右上：小雨 (<2.5mm/h)
+  - 左下：中雨 (2.5-10mm/h)
+  - 右下：大雨 (>10mm/h)
+- **辅助线**: 红色虚线 y=x 表示完美预测
+- **分析**:
+  - **X轴：固定的真实值**（目标时刻T的实际降水量）
+  - **Y轴：不同预测时长的预测值**
+  - 🔵 蓝色点应该最接近y=x线（短期预测最准）
+  - 🟢 绿色点通常离线较远（长期预测误差大）
+  - 点在线上方 → 预测偏高
+  - 点在线下方 → 预测偏低
+- **参数**: `--sample_timestamp` 影响选择的锚点位置
+- **输出**: 每个模型一个独立的散点图文件
+
+#### 5. 样例预测图 (`sample_predictions/{model_name}/*.png`)
 - 每个样例展示：
   - 输入序列的最后3帧
   - 12小时的真实值

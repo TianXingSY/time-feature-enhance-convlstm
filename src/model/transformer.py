@@ -32,8 +32,9 @@ class PositionalEncoding(nn.Module):
 class SpatialFeatureExtractor(nn.Module):
     """空间特征提取器 (轻量级CNN)"""
     
-    def __init__(self, in_channels: int = 1, out_channels: int = 64):
+    def __init__(self, in_channels: int = 1, out_channels: int = 64, spatial_size: int = 8):
         super().__init__()
+        self.spatial_size = spatial_size
         self.conv = nn.Sequential(
             nn.Conv2d(in_channels, 32, kernel_size=3, padding=1),
             nn.BatchNorm2d(32),
@@ -41,12 +42,12 @@ class SpatialFeatureExtractor(nn.Module):
             nn.Conv2d(32, out_channels, kernel_size=3, padding=1),
             nn.BatchNorm2d(out_channels),
             nn.ReLU(inplace=True),
-            nn.AdaptiveAvgPool2d((8, 8))  # 降维到 8x8
+            nn.AdaptiveAvgPool2d((spatial_size, spatial_size))  # 可配置的降维尺寸
         )
         
     def forward(self, x):
         # x: (batch, channels, H, W)
-        return self.conv(x)  # (batch, out_channels, 8, 8)
+        return self.conv(x)  # (batch, out_channels, spatial_size, spatial_size)
 
 
 class TemporalTransformer(nn.Module):
@@ -82,22 +83,63 @@ class TemporalTransformer(nn.Module):
 class SpatialDecoder(nn.Module):
     """空间解码器"""
     
-    def __init__(self, in_channels: int = 64, out_channels: int = 1):
+    def __init__(self, in_channels: int = 64, out_channels: int = 1, spatial_size: int = 8):
         super().__init__()
+        self.spatial_size = spatial_size
         # out_channels 按需输出（本项目应为 1：降水）
-        self.deconv = nn.Sequential(
-            nn.ConvTranspose2d(in_channels, 32, kernel_size=3, stride=2, padding=1, output_padding=1),
-            nn.BatchNorm2d(32),
-            nn.ReLU(inplace=True),
-            nn.ConvTranspose2d(32, 16, kernel_size=3, stride=2, padding=1, output_padding=1),
-            nn.BatchNorm2d(16),
-            nn.ReLU(inplace=True),
-            nn.Conv2d(16, out_channels, kernel_size=3, padding=1),
-            nn.Upsample(size=(80, 80), mode='bilinear', align_corners=False)
-        )
-        
+        # 根据 spatial_size 动态计算上采样倍数
+        # spatial_size -> 80: 需要的总上采样倍数
+        total_upsample = 80 // spatial_size
+
+        if total_upsample == 10:  # 8x8 -> 80x80
+            self.deconv = nn.Sequential(
+                nn.ConvTranspose2d(in_channels, 32, kernel_size=3, stride=2, padding=1, output_padding=1),
+                nn.BatchNorm2d(32),
+                nn.ReLU(inplace=True),
+                nn.ConvTranspose2d(32, 16, kernel_size=3, stride=2, padding=1, output_padding=1),
+                nn.BatchNorm2d(16),
+                nn.ReLU(inplace=True),
+                nn.Conv2d(16, out_channels, kernel_size=3, padding=1),
+                nn.Upsample(size=(80, 80), mode='bilinear', align_corners=False)
+            )
+        elif total_upsample == 5:  # 16x16 -> 80x80
+            self.deconv = nn.Sequential(
+                nn.ConvTranspose2d(in_channels, 32, kernel_size=3, stride=2, padding=1, output_padding=1),
+                nn.BatchNorm2d(32),
+                nn.ReLU(inplace=True),
+                nn.ConvTranspose2d(32, 16, kernel_size=3, stride=2, padding=1, output_padding=1),
+                nn.BatchNorm2d(16),
+                nn.ReLU(inplace=True),
+                nn.Conv2d(16, out_channels, kernel_size=3, padding=1),
+                nn.Upsample(size=(80, 80), mode='bilinear', align_corners=False)
+            )
+        elif total_upsample == 4:  # 20x20 -> 80x80
+            self.deconv = nn.Sequential(
+                nn.ConvTranspose2d(in_channels, 32, kernel_size=4, stride=2, padding=1),
+                nn.BatchNorm2d(32),
+                nn.ReLU(inplace=True),
+                nn.ConvTranspose2d(32, 16, kernel_size=4, stride=2, padding=1),
+                nn.BatchNorm2d(16),
+                nn.ReLU(inplace=True),
+                nn.Conv2d(16, out_channels, kernel_size=3, padding=1),
+                nn.Upsample(size=(80, 80), mode='bilinear', align_corners=False)
+            )
+        else:
+            # 通用方案：使用插值上采样
+            self.deconv = nn.Sequential(
+                nn.Conv2d(in_channels, 32, kernel_size=3, padding=1),
+                nn.BatchNorm2d(32),
+                nn.ReLU(inplace=True),
+                nn.Upsample(scale_factor=2, mode='bilinear', align_corners=False),
+                nn.Conv2d(32, 16, kernel_size=3, padding=1),
+                nn.BatchNorm2d(16),
+                nn.ReLU(inplace=True),
+                nn.Upsample(size=(80, 80), mode='bilinear', align_corners=False),
+                nn.Conv2d(16, out_channels, kernel_size=3, padding=1),
+            )
+
     def forward(self, x):
-        # x: (batch, channels, 8, 8)
+        # x: (batch, channels, spatial_size, spatial_size)
         return self.deconv(x)  # (batch, out_channels, 80, 80)
 
 
@@ -113,6 +155,7 @@ class PrecipitationTransformer(nn.Module):
         n_input: int = 24,
         n_output: int = 12,
         spatial_features: int = 64,
+        spatial_size: int = 8,  # 新增：空间特征尺寸 (8, 16, 20等)
         d_model: int = 512,
         nhead: int = 8,
         num_layers: int = 6,
@@ -124,13 +167,14 @@ class PrecipitationTransformer(nn.Module):
         self.n_output = n_output
         self.d_model = d_model
         self.spatial_features = spatial_features
-        
+        self.spatial_size = spatial_size
+
         # 空间特征提取器
-        self.spatial_encoder = SpatialFeatureExtractor(input_channels, spatial_features)
-        
+        self.spatial_encoder = SpatialFeatureExtractor(input_channels, spatial_features, spatial_size)
+
         # 特征投影到Transformer维度
-        self.feature_proj = nn.Linear(spatial_features * 8 * 8, d_model)
-        
+        self.feature_proj = nn.Linear(spatial_features * spatial_size * spatial_size, d_model)
+
         # 时序Transformer
         self.temporal_encoder = TemporalTransformer(
             d_model=d_model,
@@ -141,10 +185,10 @@ class PrecipitationTransformer(nn.Module):
         )
         
         # 输出投影
-        self.output_proj = nn.Linear(d_model, spatial_features * 8 * 8)
-        
+        self.output_proj = nn.Linear(d_model, spatial_features * spatial_size * spatial_size)
+
         # 空间解码器：始终只预测降水 1 通道
-        self.spatial_decoder = SpatialDecoder(spatial_features, 1)
+        self.spatial_decoder = SpatialDecoder(spatial_features, 1, spatial_size)
 
         # 初始化权重
         self._init_weights()
@@ -182,7 +226,7 @@ class PrecipitationTransformer(nn.Module):
             next_token = enc[:, -1, :]  # (batch, d_model)
 
             spatial_feat = self.output_proj(next_token)
-            spatial_feat = spatial_feat.view(batch_size, self.spatial_features, 8, 8)
+            spatial_feat = spatial_feat.view(batch_size, self.spatial_features, self.spatial_size, self.spatial_size)
             frame = self.spatial_decoder(spatial_feat)
             outputs.append(frame)
 
@@ -200,12 +244,13 @@ def get_model(
 ) -> nn.Module:
     """获取 Transformer 模型。
 
-    支持从配置注入：d_model/nhead/num_layers/dim_feedforward/dropout/spatial_features/input_channels。
+    支持从配置注入：d_model/nhead/num_layers/dim_feedforward/dropout/spatial_features/spatial_size/input_channels。
     多余参数会被忽略（避免配置项变动导致崩溃）。
     """
     allowed_keys = {
         'input_channels',
         'spatial_features',
+        'spatial_size',  # 新增：空间特征尺寸
         'd_model',
         'nhead',
         'num_layers',

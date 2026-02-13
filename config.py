@@ -96,6 +96,7 @@ MODEL_CONFIGS = {
         'num_layers': 4,
         'dim_feedforward': 512,
         'dropout': 0.1,
+        'spatial_size': 8,  # 空间特征尺寸：8, 16, 20, 24 等。越大表达能力越强，显存占用越高
     },
     'deep_rain': {
         'base_channels': 32,
