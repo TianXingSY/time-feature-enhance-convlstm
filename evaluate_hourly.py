@@ -27,6 +27,7 @@ from evaluation.hourly_evaluation import (
     visualize_hourly_metrics,
     visualize_statistics,
     visualize_intensity_metrics,
+    visualize_scatter_plot,
     save_sample_predictions,
     save_results
 )
@@ -148,6 +149,7 @@ def evaluate_model(
         test_loader=test_loader,
         device=device,
         save_dir=save_dir,
+        model_name=model_name,
         n_samples=5,
         n_output=data_cfg['n_output']
     )
@@ -165,6 +167,8 @@ def main():
                        help='批大小 (默认: 8)')
     parser.add_argument('--device', type=str, default='auto',
                        help='计算设备: cuda/cpu/auto (默认: auto)')
+    parser.add_argument('--sample_timestamp', type=str, default='2020070723',
+                       help='散点图使用的样本时间戳 (默认: 2020070723)')
 
     args = parser.parse_args()
 
@@ -190,9 +194,19 @@ def main():
     data_cfg = get_data_config()
     path_cfg = get_path_config()
 
-    # 创建评估结果目录
+    # 创建评估结果目录结构
     eval_root = project_root / 'evaluation' / 'results'
     eval_root.mkdir(parents=True, exist_ok=True)
+
+    # 创建分类文件夹
+    comparison_dir = eval_root / 'comparison_charts'
+    statistics_dir = eval_root / 'statistics_charts'
+    intensity_dir = eval_root / 'intensity_charts'
+    scatter_dir = eval_root / 'scatter_plots'
+    samples_dir = eval_root / 'sample_predictions'
+
+    for directory in [comparison_dir, statistics_dir, intensity_dir, scatter_dir, samples_dir]:
+        directory.mkdir(exist_ok=True)
 
     # 加载测试数据
     print("\n" + "="*60)
@@ -218,6 +232,7 @@ def main():
     # 评估所有模型
     results_dict = {}
     intensity_dict = {}
+    models_dict = {}  # 保存模型对象供散点图使用
 
     for model_name in models_to_evaluate:
         # 检查点路径
@@ -231,26 +246,25 @@ def main():
             results_dict[model_name] = None
             continue
 
-        # 为每个模型创建保存目录
-        model_save_dir = eval_root / model_name
-        model_save_dir.mkdir(exist_ok=True)
+        # 保存模型对象
+        models_dict[model_name] = model
 
-        # 评估模型
+        # 评估模型 - 样例预测保存到统一的samples_dir
         try:
             result, intensity_result, _, _ = evaluate_model(
                 model_name=model_name,
                 model=model,
                 test_loader=test_loader,
                 device=device,
-                save_dir=model_save_dir,
+                save_dir=samples_dir,  # 修改为统一的样例目录
                 data_cfg=data_cfg
             )
 
             results_dict[model_name] = result
             intensity_dict[model_name] = intensity_result
 
-            # 保存单个模型的结果
-            single_result_path = model_save_dir / 'hourly_metrics.json'
+            # 保存单个模型的结果JSON到根目录
+            single_result_path = eval_root / f'{model_name}_metrics.json'
             save_results(
                 results_dict={model_name: result},
                 intensity_dict={model_name: intensity_result},
@@ -276,31 +290,44 @@ def main():
     print("生成多模型对比可视化...")
     print("="*60)
 
-    # 基础对比图
-    comparison_save_path = eval_root / 'comparison_hourly_metrics.png'
+    # 基础对比图 - 保存到comparison_dir
+    comparison_save_path = comparison_dir / 'hourly_metrics_comparison.png'
     visualize_hourly_metrics(
         metrics_dict=valid_results,
         save_path=str(comparison_save_path),
         n_output=data_cfg['n_output']
     )
 
-    # 统计分析图（4张图）
+    # 统计分析图（4张图）- 保存到statistics_dir
     visualize_statistics(
         metrics_dict=valid_results,
-        save_dir=eval_root,
+        save_dir=statistics_dir,
         n_output=data_cfg['n_output']
     )
 
-    # 降水强度分类图
+    # 降水强度分类图 - 保存到intensity_dir
     if valid_intensity:
-        intensity_save_path = eval_root / 'intensity_based_metrics.png'
+        intensity_save_path = intensity_dir / 'intensity_based_metrics.png'
         visualize_intensity_metrics(
             intensity_dict=valid_intensity,
             save_path=str(intensity_save_path),
             n_output=data_cfg['n_output']
         )
 
-    # 保存汇总结果
+    # 散点图 - 保存到scatter_dir
+    if models_dict:
+        valid_models = {k: v for k, v in models_dict.items() if k in valid_results}
+        if valid_models:
+            visualize_scatter_plot(
+                test_loader=test_loader,
+                models_dict=valid_models,
+                device=device,
+                save_dir=str(scatter_dir),
+                sample_timestamp=args.sample_timestamp,
+                n_output=data_cfg['n_output']
+            )
+
+    # 保存汇总结果到根目录
     summary_path = eval_root / 'evaluation_summary.json'
     save_results(
         results_dict=valid_results,
@@ -322,15 +349,22 @@ def main():
             print(f"  平均 Corr: {stats['corr']:.4f}")
 
     print(f"\n所有结果已保存到: {eval_root}")
-    print("\n生成的文件:")
-    print(f"  - 对比图: comparison_hourly_metrics.png")
-    print(f"  - 统计图: hourly_metrics_average.png")
-    print(f"  - 统计图: hourly_metrics_best.png")
-    print(f"  - 统计图: hourly_metrics_worst.png")
-    print(f"  - 统计图: hourly_metrics_std.png")
-    print(f"  - 强度图: intensity_based_metrics.png")
-    print(f"  - 汇总结果: evaluation_summary.json")
-    print(f"  - 各模型详细结果: {eval_root}/{{model_name}}/")
+    print("\n文件组织结构:")
+    print(f"  📁 {comparison_dir.name}/")
+    print(f"      - hourly_metrics_comparison.png (多模型对比图)")
+    print(f"  📁 {statistics_dir.name}/")
+    print(f"      - hourly_metrics_average.png")
+    print(f"      - hourly_metrics_best.png")
+    print(f"      - hourly_metrics_worst.png")
+    print(f"      - hourly_metrics_std.png")
+    print(f"  📁 {intensity_dir.name}/")
+    print(f"      - intensity_based_metrics.png (降水强度分类图)")
+    print(f"  📁 {scatter_dir.name}/")
+    print(f"      - scatter_{{model}}_{{timestamp}}.png (每个模型单独的散点图)")
+    print(f"  📁 {samples_dir.name}/")
+    print(f"      - {{model}}/ (各模型的预测样例)")
+    print(f"  📄 evaluation_summary.json (汇总结果)")
+    print(f"  📄 {{model_name}}_metrics.json (各模型详细结果)")
 
 
 if __name__ == '__main__':

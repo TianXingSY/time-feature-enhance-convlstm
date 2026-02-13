@@ -522,11 +522,209 @@ def visualize_intensity_metrics(
     print(f"✓ 保存降水强度分类图表: {save_path}")
 
 
+def visualize_scatter_plot(
+    test_loader,
+    models_dict: Dict[str, any],
+    device: torch.device,
+    save_dir: str,
+    sample_timestamp: str = '2020070723',
+    n_output: int = 12
+):
+    """
+    为每个模型单独生成真实值vs预测值的散点图
+    使用滑动窗口逻辑：固定目标时刻t，对比t-1、t-6、t-12时刻对t的预测
+
+    Args:
+        test_loader: 测试数据加载器
+        models_dict: {model_name: model} 模型字典
+        device: 计算设备
+        save_dir: 保存目录（每个模型一个文件）
+        sample_timestamp: 样本时间戳 (格式: YYYYMMDDHH)
+        n_output: 输出时间步数
+    """
+    print(f"\n生成散点图 (使用滑动窗口逻辑)...")
+
+    # 定义降水强度阈值（log1p变换后）
+    threshold_light = np.log1p(2.5)      # 小雨阈值
+    threshold_moderate = np.log1p(10)    # 中雨阈值
+
+    print(f"  从测试集收集样本...")
+
+    # 确定需要的样本索引
+    # 选择第12个样本作为锚点（索引11），确保有足够的历史样本
+    anchor_sample_idx = 11
+    needed_indices = {
+        anchor_sample_idx,      # 锚点样本（提前1h预测）
+        anchor_sample_idx - 5,  # 提前6h预测
+        anchor_sample_idx - 11  # 提前12h预测
+    }
+
+    # 只收集需要的样本（避免内存溢出）
+    collected_samples = {}
+    sample_count = 0
+
+    with torch.no_grad():
+        for batch_idx, (inputs, targets) in enumerate(test_loader):
+            batch_size = inputs.shape[0]
+
+            for i in range(batch_size):
+                global_idx = batch_idx * test_loader.batch_size + i
+
+                if global_idx in needed_indices:
+                    collected_samples[global_idx] = {
+                        'input': inputs[i:i+1].cpu(),
+                        'target': targets[i:i+1].cpu()
+                    }
+
+                sample_count = global_idx + 1
+
+                # 如果已经收集完所有需要的样本，提前退出
+                if len(collected_samples) == len(needed_indices):
+                    break
+
+            if len(collected_samples) == len(needed_indices):
+                break
+
+    if anchor_sample_idx not in collected_samples:
+        print(f"⚠ 测试集样本数不足（需要至少{anchor_sample_idx + 1}个样本），跳过散点图生成")
+        return
+
+    print(f"  总样本数: {sample_count}")
+    print(f"  已收集需要的{len(collected_samples)}个样本")
+
+    # 获取锚点样本的真实值（该样本的输入最后时刻后的第一个预测时刻）
+    # 这代表时刻 T
+    true_anchor = collected_samples[anchor_sample_idx]['target'][0, 0, 0].numpy().flatten()  # (H*W,)
+
+    print(f"  锚点样本索引: {anchor_sample_idx}")
+    print(f"  目标时刻: T (样本{anchor_sample_idx}的第1个预测时刻)")
+
+    # 获取所有模型的预测
+    # 时间轴说明：
+    # - 样本i的输入最后时刻 = Ti
+    # - 样本i的预测序列 = [Ti+1, Ti+2, ..., Ti+12]
+    #
+    # 锚点时刻 T = T_anchor_sample + 1 (样本anchor的第1个预测时刻)
+    # 要收集对该锚点T的三个不同时长的预测：
+    # 1. 样本[anchor]的预测[0] → T_anchor+1 = T (提前1小时预测)
+    # 2. 样本[anchor-5]的预测[5] → T_anchor-5+6 = T_anchor+1 = T (提前6小时预测)
+    # 3. 样本[anchor-11]的预测[11] → T_anchor-11+12 = T_anchor+1 = T (提前12小时预测)
+
+    sample_offsets = [0, -5, -11]  # 相对于锚点的样本偏移
+    pred_positions = [0, 5, 11]    # 预测序列中的位置（t+1, t+6, t+12）
+    pred_labels = ['提前1h预测', '提前6h预测', '提前12h预测']
+    pred_colors = ['#1f77b4', '#ff7f0e', '#2ca02c']  # 蓝、橙、绿（按时间近到远）
+
+    predictions_dict = {}
+
+    for model_name, model in models_dict.items():
+        if model is None:
+            continue
+
+        model.eval()
+        predictions_dict[model_name] = {
+            'preds': [],
+            'valid': []
+        }
+
+        with torch.no_grad():
+            for offset, pred_pos in zip(sample_offsets, pred_positions):
+                sample_idx = anchor_sample_idx + offset
+
+                # 检查样本是否已收集
+                if sample_idx not in collected_samples:
+                    predictions_dict[model_name]['preds'].append(None)
+                    predictions_dict[model_name]['valid'].append(False)
+                    continue
+
+                # 获取该样本的输入
+                input_sample = collected_samples[sample_idx]['input'].to(device)
+
+                # 模型预测
+                output = model(input_sample)
+
+                # 提取对应位置的预测（对应到目标时刻T）
+                pred_at_t = output[0, pred_pos, 0].cpu().numpy().flatten()  # (H*W,)
+
+                predictions_dict[model_name]['preds'].append(pred_at_t)
+                predictions_dict[model_name]['valid'].append(True)
+
+    if not predictions_dict:
+        print("⚠ 没有可用的模型预测，跳过散点图生成")
+        return
+
+
+
+    # 4个子图类别: 所有降水、小雨、中雨、大雨
+    categories = [
+        ('all', '所有降水', lambda x: np.ones_like(x, dtype=bool)),
+        ('light', '小雨 (<2.5mm/h)', lambda x: (x >= 0.01) & (x < threshold_light)),
+        ('moderate', '中雨 (2.5-10mm/h)', lambda x: (x >= threshold_light) & (x < threshold_moderate)),
+        ('heavy', '大雨 (>10mm/h)', lambda x: (x >= threshold_moderate))
+    ]
+
+    # 为每个模型单独生成一张图
+    for model_name, pred_data in predictions_dict.items():
+        fig, axes = plt.subplots(2, 2, figsize=(14, 14))
+        fig.suptitle(f'{model_name.upper()} - 真实值 vs 预测值散点图\n'
+                    f'固定目标时刻T (样本{anchor_sample_idx}的t+1)，对比不同预测时长',
+                     fontsize=16, fontweight='bold')
+
+        axes = axes.flatten()
+
+        for cat_idx, (cat_name, cat_label, mask_fn) in enumerate(categories):
+            ax = axes[cat_idx]
+
+            # 应用类别掩码到真实值
+            mask = mask_fn(true_anchor)
+            true_filtered = true_anchor[mask]
+
+            # 在每个子图上绘制3个预测时长的散点
+            for idx, (pred_vals, valid, label, color) in enumerate(
+                zip(pred_data['preds'], pred_data['valid'], pred_labels, pred_colors)
+            ):
+                if not valid or pred_vals is None:
+                    continue
+
+                # 应用掩码到预测值
+                pred_filtered = pred_vals[mask]
+
+                # 绘制散点（使用透明度避免重叠）
+                if len(true_filtered) > 0 and len(pred_filtered) > 0:
+                    ax.scatter(true_filtered, pred_filtered,
+                             alpha=0.35, s=18, color=color, label=label)
+
+            # 绘制 y=x 辅助线
+            if len(true_filtered) > 0:
+                min_val = true_filtered.min()
+                max_val = true_filtered.max()
+                ax.plot([min_val, max_val], [min_val, max_val],
+                       'r--', linewidth=2, label='y=x', alpha=0.7)
+
+            # 设置标签和标题
+            ax.set_xlabel('真实值 (目标时刻T)', fontsize=11, fontweight='bold')
+            ax.set_ylabel('预测值', fontsize=11, fontweight='bold')
+            ax.set_title(cat_label, fontsize=12, fontweight='bold')
+
+            ax.grid(True, alpha=0.3, linestyle='--')
+            ax.legend(loc='upper left', fontsize=9)
+
+            # 设置相同的坐标轴范围以便对比
+            ax.set_aspect('equal', adjustable='box')
+
+        plt.tight_layout()
+        save_path = Path(save_dir) / f'scatter_{model_name}_{sample_timestamp}.png'
+        plt.savefig(save_path, dpi=300, bbox_inches='tight')
+        plt.close()
+        print(f"✓ 保存散点图: {save_path}")
+
+
 def save_sample_predictions(
     model,
     test_loader,
     device: torch.device,
     save_dir: Path,
+    model_name: str,
     n_samples: int = 5,
     n_output: int = 12
 ):
@@ -537,15 +735,17 @@ def save_sample_predictions(
         model: 训练好的模型
         test_loader: 测试数据加载器
         device: 计算设备
-        save_dir: 保存目录
+        save_dir: 保存目录（直接保存到此目录）
+        model_name: 模型名称
         n_samples: 保存的样例数量
         n_output: 输出时间步数
     """
     print(f"\n保存 {n_samples} 个预测样例...")
 
     model.eval()
-    sample_dir = save_dir / 'sample_predictions'
-    sample_dir.mkdir(exist_ok=True)
+    # 直接使用提供的目录，按模型名创建子目录
+    sample_dir = save_dir / model_name
+    sample_dir.mkdir(exist_ok=True, parents=True)
 
     saved_count = 0
     with torch.no_grad():
