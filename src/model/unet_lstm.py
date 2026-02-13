@@ -78,6 +78,14 @@ class UNet(nn.Module):
         self.up4 = Up(128, 64, 64, dropout_rate)
         self.outc = nn.Conv2d(64, out_channels, 1)
 
+        # 添加空间注意力（用于捕获重要空间区域）
+        self.spatial_attention = nn.Sequential(
+            nn.Conv2d(out_channels, out_channels // 4, kernel_size=1),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(out_channels // 4, 1, kernel_size=1),
+            nn.Sigmoid()
+        )
+
     def forward(self, x):
         x1 = self.inc(x)       # 64, H, W
         x2 = self.down1(x1)    # 128, H/2, W/2
@@ -90,18 +98,49 @@ class UNet(nn.Module):
         x = self.up3(x, x2)    # 128, H/2, W/2
         x = self.up4(x, x1)    # 64, H, W
         x = self.outc(x)       # out_channels, H, W
+
+        # 空间注意力
+        attn = self.spatial_attention(x)
+        x = x * attn
+
         return x
+
+
+class SpatialPyramidPooling(nn.Module):
+    """空间金字塔池化 - 多尺度空间特征提取"""
+
+    def __init__(self, in_channels, out_channels):
+        super().__init__()
+        self.pool_sizes = [1, 2, 4, 8]
+        self.conv = nn.Conv2d(in_channels * len(self.pool_sizes), out_channels, kernel_size=1)
+        self.bn = nn.BatchNorm1d(out_channels)
+
+    def forward(self, x):
+        # x: (B, C, H, W)
+        features = []
+        for size in self.pool_sizes:
+            pooled = nn.functional.adaptive_avg_pool2d(x, size)  # (B, C, size, size)
+            pooled = pooled.view(x.size(0), -1, size * size).mean(dim=-1)  # (B, C)
+            features.append(pooled)
+
+        # 拼接多尺度特征
+        out = torch.cat(features, dim=1)  # (B, C * 4)
+        out = self.conv.weight.view(self.conv.out_channels, -1) @ out.unsqueeze(-1)
+        out = out.squeeze(-1)  # (B, out_channels)
+        out = self.bn(out)
+        return out
 
 
 class UNetLSTM(nn.Module):
     """
-    U-Net + LSTM 降水预测模型
+    U-Net + LSTM 降水预测模型 (改进版)
     架构: U-Net (空间编码) -> LSTM (时序) -> CNN (空间解码)
 
-    重要：原实现对每个像素位置做 LSTM（batch*H*W, seq_len, feature_dim），会导致瞬时显存爆炸。
-    这里改为对每帧做全局聚合得到向量序列，再用 LSTM 建模，最后把向量映射回空间特征图。
-
-    这样做会牺牲“像素级独立时序”的表达能力，但能把峰值显存从 O(B*H*W) 降到 O(B)。
+    改进:
+    1. 保留空间特征用于解码（不完全依赖全局向量）
+    2. 添加时间位置编码
+    3. 使用双向LSTM增强上下文理解
+    4. FiLM条件解码器结合全局和局部特征
     """
 
     def __init__(
@@ -116,9 +155,7 @@ class UNetLSTM(nn.Module):
         unet_dropout: float = 0.1,
         decoder_channels: tuple[int, int] = (64, 32),
         decoder_dropout2d: float = 0.1,
-        # 新增：进入 LSTM 前的降维（越小越省显存/算力）
         bottleneck_dim: int = 64,
-        # 新增：空间聚合方式（当前实现为全局平均池化）
         pooling: str = 'gap',
     ):
         super().__init__()
@@ -136,40 +173,61 @@ class UNetLSTM(nn.Module):
         # 空间编码器 (U-Net)
         self.spatial_encoder = UNet(self.input_channels, self.feature_dim, dropout_rate=unet_dropout)
 
-        # 将空间特征图 -> 向量（全局池化）
+        # 空间聚合
         pooling = str(pooling).lower()
         if pooling not in {'gap'}:
             raise ValueError(f"Unsupported pooling: {pooling}. Supported: 'gap'")
         self.pooling = pooling
 
-        # bottleneck：feature_dim -> bottleneck_dim（降低 LSTM 的 input_size）
+        # bottleneck
         bottleneck_dim = int(bottleneck_dim)
         if bottleneck_dim <= 0:
             bottleneck_dim = self.feature_dim
         self.bottleneck_dim = bottleneck_dim
-        self.to_bottleneck = nn.Linear(self.feature_dim, self.bottleneck_dim)
 
-        # 时序建模 (LSTM)
+        # 时间位置编码
+        self.time_embedding = nn.Embedding(100, bottleneck_dim)  # 最多100个时间步
+
+        self.to_bottleneck = nn.Sequential(
+            nn.Linear(self.feature_dim, self.bottleneck_dim),
+            nn.LayerNorm(self.bottleneck_dim),
+            nn.ReLU(inplace=True)
+        )
+
+        # 使用双向LSTM增强上下文
         self.lstm = nn.LSTM(
             input_size=self.bottleneck_dim,
             hidden_size=self.lstm_hidden,
             num_layers=lstm_layers,
             batch_first=True,
             dropout=(lstm_dropout if lstm_layers > 1 else 0.0),
+            bidirectional=True,
+        )
+
+        # 预测LSTM（单向，用于自回归预测）
+        self.pred_lstm = nn.LSTM(
+            input_size=self.lstm_hidden * 2,
+            hidden_size=self.lstm_hidden,
+            num_layers=1,
+            batch_first=True,
         )
 
         # LSTM 输出 -> feature_dim
-        self.feature_proj = nn.Linear(self.lstm_hidden, self.feature_dim)
+        self.feature_proj = nn.Sequential(
+            nn.Linear(self.lstm_hidden, self.feature_dim),
+            nn.LayerNorm(self.feature_dim),
+            nn.ReLU(inplace=True)
+        )
         self.dropout = nn.Dropout(fc_dropout)
 
-        # 向量 -> 空间特征图（broadcast 到 H,W）
-        # 注意：这里是“全局条件”式解码，不再是像素级独立时序。
-        self.vector_to_map = nn.Sequential(
-            nn.Linear(self.feature_dim, self.feature_dim),
-            nn.ReLU(inplace=True),
-        )
+        # 空间模板投影
+        self.spatial_template_proj = nn.Conv2d(self.feature_dim, self.feature_dim, kernel_size=1)
 
-        # 空间解码器（输出降水 1 通道）
+        # FiLM条件调制
+        self.film_gamma = nn.Linear(self.feature_dim, self.feature_dim)
+        self.film_beta = nn.Linear(self.feature_dim, self.feature_dim)
+
+        # 空间解码器
         c1, c2 = int(decoder_channels[0]), int(decoder_channels[1])
         self.spatial_decoder = nn.Sequential(
             nn.Conv2d(self.feature_dim, c1, 3, padding=1),
@@ -198,41 +256,65 @@ class UNetLSTM(nn.Module):
             预测序列 (batch, n_output, 1, H, W)
         """
         batch_size, seq_len, channels, h, w = x.shape
+        device = x.device
 
-        # 1) 每个时间步：U-Net 编码得到特征图，再做全局池化成向量
+        # 1) 每个时间步：U-Net 编码得到特征图
+        feat_maps = []
         vec_seq = []
         for t in range(seq_len):
-            feat_map = self.spatial_encoder(x[:, t])  # (B, feature_dim, H, W)
-            vec = self._pool_feature_map(feat_map)   # (B, feature_dim)
+            feat_map = self.spatial_encoder(x[:, t])
+            feat_maps.append(feat_map)
+            vec = self._pool_feature_map(feat_map)
             vec_seq.append(vec)
 
-        vec_seq = torch.stack(vec_seq, dim=1)  # (B, seq_len, feature_dim)
+        vec_seq = torch.stack(vec_seq, dim=1)
 
-        # 进入 LSTM 前 bottleneck 降维
-        vec_seq = self.to_bottleneck(vec_seq)  # (B, seq_len, bottleneck_dim)
+        # 保存最后几帧的空间特征作为模板
+        last_feat_maps = torch.stack(feat_maps[-3:], dim=1).mean(dim=1)
+        spatial_template = self.spatial_template_proj(last_feat_maps)
 
-        # 2) LSTM 编码历史序列
-        _, (h_n, c_n) = self.lstm(vec_seq)
+        # 添加时间位置编码
+        time_ids = torch.arange(seq_len, device=device).unsqueeze(0).expand(batch_size, -1)
+        time_emb = self.time_embedding(time_ids)
 
-        # 3) 自回归预测未来 n_output 步（在“向量空间”里滚动）
+        # 进入LSTM前bottleneck降维
+        vec_seq = self.to_bottleneck(vec_seq)
+        vec_seq = vec_seq + time_emb
+
+        # 2) 双向LSTM编码历史序列
+        lstm_out, _ = self.lstm(vec_seq)
+
+        # 取最后一个状态作为初始上下文
+        context = lstm_out[:, -1:, :]
+
+        # 3) 自回归预测未来n_output步
         outputs = []
-        h_t, c_t = h_n, c_n
+        pred_input = context
+        h_t, c_t = None, None
 
-        last_vec = vec_seq[:, -1:, :]  # (B, 1, bottleneck_dim)
-        for _ in range(self.n_output):
-            out, (h_t, c_t) = self.lstm(last_vec, (h_t, c_t))  # out: (B, 1, hidden)
-            pred_vec = self.feature_proj(out.squeeze(1))       # (B, feature_dim)
+        for t in range(self.n_output):
+            if h_t is None:
+                out, (h_t, c_t) = self.pred_lstm(pred_input)
+            else:
+                out, (h_t, c_t) = self.pred_lstm(pred_input, (h_t, c_t))
+
+            pred_vec = self.feature_proj(out.squeeze(1))
             pred_vec = self.dropout(pred_vec)
 
-            # 向量 -> 特征图：broadcast 到空间
-            pred_vec = self.vector_to_map(pred_vec)            # (B, feature_dim)
-            pred_feat_map = pred_vec[:, :, None, None].expand(batch_size, self.feature_dim, h, w)
+            # FiLM条件调制
+            gamma = self.film_gamma(pred_vec).unsqueeze(-1).unsqueeze(-1)
+            beta = self.film_beta(pred_vec).unsqueeze(-1).unsqueeze(-1)
 
-            pred = self.spatial_decoder(pred_feat_map)          # (B, 1, H, W)
+            conditioned_feat = spatial_template * (1 + gamma) + beta
+
+            pred = self.spatial_decoder(conditioned_feat)
             outputs.append(pred)
 
             # 下一步输入
-            last_vec = self.to_bottleneck(pred_vec).unsqueeze(1)  # (B, 1, bottleneck_dim)
+            pred_input = torch.cat([
+                out,
+                torch.zeros(batch_size, 1, self.lstm_hidden, device=device)
+            ], dim=-1)
 
         return torch.stack(outputs, dim=1)
 

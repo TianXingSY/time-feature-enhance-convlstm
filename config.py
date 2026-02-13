@@ -40,10 +40,11 @@ TRAIN_CONFIG = {
 # ==================== 训练配置（模型覆盖）====================
 TRAIN_OVERRIDES = {
     'unet_lstm': {
-        'batch_size': 8,  # 统一为 ConvLSTM 的配置
-        'learning_rate': 1e-3,  # 统一为 ConvLSTM 的配置
-        'weight_decay': 1e-5,  # 统一为 ConvLSTM 的配置
-        'gradient_accumulation_steps': 1,  # 统一为 ConvLSTM 的配置
+        'batch_size': 4,          # 减小batch size以适应更大的模型
+        'learning_rate': 5e-4,    # 降低学习率以稳定训练
+        'weight_decay': 1e-4,     # 增加正则化防止过拟合
+        'gradient_accumulation_steps': 2,
+        'early_stop_patience': 15,
     },
     'convlstm': {
         'batch_size': 8,
@@ -52,17 +53,18 @@ TRAIN_OVERRIDES = {
         'gradient_accumulation_steps': 1,
     },
     'conv3d': {
-        'batch_size': 8,
-        'learning_rate': 1e-3,
-        'weight_decay': 1e-5,
-        'gradient_accumulation_steps': 1,
+        'batch_size': 4,          # 减小batch size
+        'learning_rate': 5e-4,    # 降低学习率
+        'weight_decay': 1e-4,     # 增加正则化
+        'gradient_accumulation_steps': 2,
+        'early_stop_patience': 15,
     },
     'transformer': {
-        'batch_size': 8,  # 统一为 ConvLSTM 的配置
-        'learning_rate': 1e-3,  # 统一为 ConvLSTM 的配置
-        'weight_decay': 1e-5,  # 统一为 ConvLSTM 的配置
-        'early_stop_patience': 15,
-        'gradient_accumulation_steps': 1,
+        'batch_size': 4,          # 减小batch size
+        'learning_rate': 3e-4,    # 降低学习率（Transformer对学习率敏感）
+        'weight_decay': 1e-4,     # 增加正则化
+        'early_stop_patience': 20,
+        'gradient_accumulation_steps': 2,
     },
     'deep_rain': {
         'batch_size': 4,
@@ -77,10 +79,14 @@ TRAIN_OVERRIDES = {
 # 只保留各模型 get_model() 真正使用的参数
 MODEL_CONFIGS = {
     'unet_lstm': {
-        'feature_dim': 64,        # 降低特征维度以减少复杂度
-        'lstm_hidden': 64,      # 降低LSTM隐藏维度
-        'bottleneck_dim': 32,   # 降低瓶颈维度
-        'pooling': 'gap',       # 保持全局平均池化
+        'feature_dim': 128,       # 增加特征维度以保留更多信息
+        'lstm_hidden': 128,       # 增加LSTM隐藏维度
+        'bottleneck_dim': 64,     # 瓶颈维度
+        'lstm_layers': 2,         # LSTM层数
+        'lstm_dropout': 0.15,     # 降低dropout防止欠拟合
+        'fc_dropout': 0.15,
+        'unet_dropout': 0.1,
+        'pooling': 'gap',
     },
     'convlstm': {
         'hidden_dim': 64,
@@ -88,15 +94,17 @@ MODEL_CONFIGS = {
         'kernel_size': 3,
     },
     'conv3d': {
-        'base_channels': 32,
+        'base_channels': 48,      # 增加基础通道数
+        'dropout': 0.1,           # 添加dropout控制过拟合
     },
     'transformer': {
-        'd_model': 128,
+        'd_model': 256,           # 增加模型维度
         'nhead': 8,
         'num_layers': 4,
-        'dim_feedforward': 512,
-        'dropout': 0.1,
-        'spatial_size': 8,  # 空间特征尺寸：8, 16, 20, 24 等。越大表达能力越强，显存占用越高
+        'dim_feedforward': 1024,  # 增加前馈层维度
+        'dropout': 0.15,          # 适当增加dropout
+        'spatial_features': 64,   # 空间特征通道数
+        'spatial_size': 10,       # 增大空间特征尺寸
     },
     'deep_rain': {
         'base_channels': 32,
