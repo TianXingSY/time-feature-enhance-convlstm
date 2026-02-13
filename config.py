@@ -7,7 +7,7 @@ from pathlib import Path
 # ==================== 路径配置 ====================
 PROJECT_ROOT = Path(__file__).resolve().parent
 PATH_CONFIG = {
-    'data_folder': '/mnt/data',#PROJECT_ROOT / 'GEE_ERA5_DeepLearning',
+    'data_folder': '/mnt/data/GEE_ERA5_DeepLearning',#PROJECT_ROOT / 'GEE_ERA5_DeepLearning',
     'cache_dir': PROJECT_ROOT / 'processed_data' / 'cache',
 }
 
