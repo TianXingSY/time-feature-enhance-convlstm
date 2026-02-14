@@ -50,23 +50,34 @@ TRAIN_OVERRIDES = {
     },
     'convlstm': {
         'batch_size': 8,
-        'learning_rate': 1e-3,
-        'weight_decay': 1e-5,
+        'learning_rate': 5e-4,    # 降低学习率（从1e-3降到5e-4）
+        'weight_decay': 1e-4,     # 增加正则化（从1e-5到1e-4）
         'gradient_accumulation_steps': 1,
+        'early_stop_patience': 12,
+        # 学习率调度器参数
+        'scheduler_factor': 0.5,   # 衰减因子
+        'scheduler_patience': 3,   # 更激进的衰减（从5降到3）
+        'scheduler_min_lr': 1e-6,  # 最小学习率
     },
     'conv3d': {
-        'batch_size': 4,          # 减小batch size
-        'learning_rate': 5e-4,    # 降低学习率
-        'weight_decay': 1e-4,     # 增加正则化
+        'batch_size': 4,
+        'learning_rate': 5e-4,
+        'weight_decay': 1e-4,
         'gradient_accumulation_steps': 2,
         'early_stop_patience': 15,
+        'scheduler_factor': 0.5,
+        'scheduler_patience': 3,
+        'scheduler_min_lr': 1e-6,
     },
     'transformer': {
-        'batch_size': 4,          # 减小batch size
-        'learning_rate': 3e-4,    # 降低学习率（Transformer对学习率敏感）
-        'weight_decay': 1e-4,     # 增加正则化
+        'batch_size': 4,
+        'learning_rate': 3e-4,
+        'weight_decay': 1e-4,
         'early_stop_patience': 20,
         'gradient_accumulation_steps': 2,
+        'scheduler_factor': 0.5,
+        'scheduler_patience': 4,   # Transformer可以稍微宽容一点
+        'scheduler_min_lr': 1e-6,
     },
     'deep_rain': {
         'batch_size': 4,
@@ -74,6 +85,9 @@ TRAIN_OVERRIDES = {
         'weight_decay': 1e-4,
         'early_stop_patience': 10,
         'gradient_accumulation_steps': 1,
+        'scheduler_factor': 0.5,
+        'scheduler_patience': 3,
+        'scheduler_min_lr': 1e-6,
     },
 }
 

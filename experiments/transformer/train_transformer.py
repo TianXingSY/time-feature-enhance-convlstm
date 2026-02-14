@@ -75,17 +75,21 @@ def main():
     # ==================== 训练设置 ====================
     criterion = nn.MSELoss()
 
-    # 统一使用 Adam 优化器，与 ConvLSTM 保持一致
+    # 统一使用 Adam 优化器
     optimizer = torch.optim.Adam(
         model.parameters(),
         lr=train_cfg['learning_rate'],
         weight_decay=train_cfg['weight_decay'],
     )
+
+    # 使用配置中的学习率调度器参数
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
         optimizer,
         mode='min',
-        factor=0.5,
-        patience=5
+        factor=train_cfg.get('scheduler_factor', 0.5),
+        patience=train_cfg.get('scheduler_patience', 5),
+        min_lr=train_cfg.get('scheduler_min_lr', 1e-7),
+        verbose=True
     )
 
     # ==================== 开始训练 ====================
