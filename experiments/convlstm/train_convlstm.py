@@ -80,8 +80,7 @@ def main():
         mode='min',
         factor=train_cfg.get('scheduler_factor', 0.5),
         patience=train_cfg.get('scheduler_patience', 5),
-        min_lr=train_cfg.get('scheduler_min_lr', 1e-7),
-        verbose=True
+        min_lr=train_cfg.get('scheduler_min_lr', 1e-7)
     )
 
     trainer = Trainer(
