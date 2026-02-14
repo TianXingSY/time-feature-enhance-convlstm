@@ -118,7 +118,13 @@ MODEL_CONFIGS = {
 
 # ==================== 配置访问函数 ====================
 def get_path_config():
-    return PATH_CONFIG.copy()
+    """获取路径配置，确保所有路径都是Path对象"""
+    config = PATH_CONFIG.copy()
+    # 确保所有路径值都是Path对象
+    for key, value in config.items():
+        if value is not None and not isinstance(value, Path):
+            config[key] = Path(value)
+    return config
 
 
 def get_data_config():
@@ -151,6 +157,11 @@ def get_model_save_dir(model_name: str, create: bool = True):
         Path: 模型保存目录路径
     """
     output_dir = PATH_CONFIG['output_dir']
+
+    # 确保output_dir是Path对象
+    if not isinstance(output_dir, Path):
+        output_dir = Path(output_dir)
+
     model_dir = output_dir / model_name
 
     if create:
