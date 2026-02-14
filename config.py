@@ -7,10 +7,10 @@ from pathlib import Path
 # ==================== 路径配置 ====================
 PROJECT_ROOT = Path(__file__).resolve().parent
 PATH_CONFIG = {
-    'data_folder': '/mnt/data/GEE_ERA5_DeepLearning',#PROJECT_ROOT / 'GEE_ERA5_DeepLearning',
-    'cache_dir': PROJECT_ROOT / 'processed_data' / 'cache',
+    'data_folder': '/mnt/data/GEE_ERA5_DeepLearning/',#PROJECT_ROOT / 'GEE_ERA5_DeepLearning',
+    'cache_dir': '/mnt/cache/',#PROJECT_ROOT / 'processed_data' / 'cache',
     # 训练输出目录（用于保存模型、日志等）
-    'output_dir': '/mnt/outputs'#PROJECT_ROOT / 'outputs',  # 可修改为服务器路径，如: Path('/data/outputs')
+    'output_dir': '/mnt/outputs/'#PROJECT_ROOT / 'outputs',  # 可修改为服务器路径，如: Path('/data/outputs')
 }
 
 # ==================== 数据集配置 ====================
