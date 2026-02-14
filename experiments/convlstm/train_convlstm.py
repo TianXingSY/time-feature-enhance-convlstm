@@ -16,7 +16,10 @@ from src.data_process.dataset import get_cached_dataloaders
 from src.model.convlstm import get_model
 from src.trainer.trainer import Trainer
 # 导入集中配置
-from config import get_data_config, get_train_config, get_path_config, get_model_config, print_config
+from config import (
+    get_data_config, get_train_config, get_path_config,
+    get_model_config, get_model_save_dir, print_config
+)
 
 
 def main():
@@ -29,8 +32,9 @@ def main():
 
     print_config()
 
+    # 设备和保存目录
     DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    SAVE_DIR = project_root / 'experiments' / model_key
+    SAVE_DIR = get_model_save_dir(model_key, create=True)  # 使用config中的函数
     MODEL_NAME = 'ConvLSTM'
 
     print(f"\n设备: {DEVICE}")

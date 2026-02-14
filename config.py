@@ -9,6 +9,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 PATH_CONFIG = {
     'data_folder': '/mnt/data/GEE_ERA5_DeepLearning',#PROJECT_ROOT / 'GEE_ERA5_DeepLearning',
     'cache_dir': PROJECT_ROOT / 'processed_data' / 'cache',
+    # 训练输出目录（用于保存模型、日志等）
+    'output_dir': PROJECT_ROOT / 'outputs',  # 可修改为服务器路径，如: Path('/data/outputs')
 }
 
 # ==================== 数据集配置 ====================
@@ -136,6 +138,28 @@ def get_model_config(model_name: str):
     if model_name not in MODEL_CONFIGS:
         raise ValueError(f"未知模型: {model_name}, 可用: {list(MODEL_CONFIGS.keys())}")
     return MODEL_CONFIGS[model_name].copy()
+
+
+def get_model_save_dir(model_name: str, create: bool = True):
+    """获取模型保存目录（在output_dir下）
+
+    Args:
+        model_name: 模型名称 (如 'conv3d', 'transformer' 等)
+        create: 是否自动创建目录
+
+    Returns:
+        Path: 模型保存目录路径
+    """
+    output_dir = PATH_CONFIG['output_dir']
+    model_dir = output_dir / model_name
+
+    if create:
+        model_dir.mkdir(parents=True, exist_ok=True)
+        # 创建子目录
+        (model_dir / 'checkpoints').mkdir(exist_ok=True)
+        (model_dir / 'visualizations').mkdir(exist_ok=True)
+
+    return model_dir
 
 
 def validate_config():
