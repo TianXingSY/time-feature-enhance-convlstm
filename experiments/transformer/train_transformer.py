@@ -19,7 +19,7 @@ from src.trainer.trainer import Trainer
 # 导入集中配置
 from config import (
     get_data_config, get_train_config, get_path_config,
-    get_model_config, get_model_save_dir, print_config
+    get_model_config, get_model_save_dir, get_summary_dir, print_config
 )
 
 
@@ -36,11 +36,13 @@ def main():
 
     # 设备和保存目录
     DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    SAVE_DIR = get_model_save_dir(model_key, create=True)  # 使用config中的函数
+    SAVE_DIR = get_model_save_dir(model_key, create=True)  # 模型保存目录
+    SUMMARY_DIR = get_summary_dir(model_key, create=True)  # TensorBoard日志目录
     MODEL_NAME = 'Transformer'
 
     print(f"\n设备: {DEVICE}")
     print(f"保存目录: {SAVE_DIR}")
+    print(f"TensorBoard: {SUMMARY_DIR}")
 
     # ==================== 加载数据（使用缓存）====================
     print("\n加载数据（使用预处理缓存）...")
@@ -104,6 +106,7 @@ def main():
         save_dir=str(SAVE_DIR),
         model_name=MODEL_NAME,
         accumulation_steps=train_cfg.get('gradient_accumulation_steps', 1),
+        summary_dir=str(SUMMARY_DIR),  # 传入独立的TensorBoard目录
     )
 
     trainer.train(epochs=train_cfg['epochs'], early_stop_patience=train_cfg['early_stop_patience'])

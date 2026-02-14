@@ -10,7 +10,9 @@ PATH_CONFIG = {
     'data_folder': '/mnt/data2/GEE_ERA5_DeepLearning/',#PROJECT_ROOT / 'GEE_ERA5_DeepLearning',
     'cache_dir': '/mnt/data/',#PROJECT_ROOT / 'processed_data' / 'cache',
     # 训练输出目录（用于保存模型、日志等）
-    'output_dir': '/mnt/outputs/'#PROJECT_ROOT / 'outputs',  # 可修改为服务器路径，如: Path('/data/outputs')
+    'output_dir': '/mnt/outputs/',#PROJECT_ROOT / 'outputs',  # 可修改为服务器路径，如: Path('/data/outputs')
+    # TensorBoard日志目录（独立于模型保存目录）
+    'summary_dir': PROJECT_ROOT / 'summary',  # 可修改为服务器路径，如: Path('/mnt/summary')
 }
 
 # ==================== 数据集配置 ====================
@@ -185,6 +187,30 @@ def get_model_save_dir(model_name: str, create: bool = True):
         (model_dir / 'visualizations').mkdir(exist_ok=True)
 
     return model_dir
+
+
+def get_summary_dir(model_name: str, create: bool = True):
+    """获取TensorBoard日志目录（在summary_dir下）
+
+    Args:
+        model_name: 模型名称 (如 'conv3d', 'transformer' 等)
+        create: 是否自动创建目录
+
+    Returns:
+        Path: TensorBoard日志目录路径
+    """
+    summary_root = PATH_CONFIG['summary_dir']
+
+    # 确保summary_root是Path对象
+    if not isinstance(summary_root, Path):
+        summary_root = Path(summary_root)
+
+    summary_dir = summary_root / model_name
+
+    if create:
+        summary_dir.mkdir(parents=True, exist_ok=True)
+
+    return summary_dir
 
 
 def validate_config():
