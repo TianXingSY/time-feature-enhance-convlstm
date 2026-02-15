@@ -18,7 +18,9 @@ project_root = Path(__file__).resolve().parent
 sys.path.insert(0, str(project_root))
 
 from src.data_process.dataset import get_cached_dataloaders
-from config import get_data_config, get_train_config, get_path_config, get_model_config
+from config import (
+    get_data_config, get_path_config, get_model_config, get_model_save_dir
+)
 
 # 导入评估函数
 from evaluation.hourly_evaluation import (
@@ -235,8 +237,9 @@ def main():
     models_dict = {}  # 保存模型对象供散点图使用
 
     for model_name in models_to_evaluate:
-        # 检查点路径
-        checkpoint_path = project_root / 'experiments' / model_name / 'checkpoints' / 'best.pth'
+        # 检查点路径 - 使用配置的输出目录
+        model_save_dir = get_model_save_dir(model_name, create=False)
+        checkpoint_path = model_save_dir / 'checkpoints' / 'best.pth'
 
         # 加载模型
         model = load_model_checkpoint(model_name, checkpoint_path, device)

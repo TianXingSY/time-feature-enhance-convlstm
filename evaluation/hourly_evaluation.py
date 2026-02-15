@@ -33,8 +33,8 @@ import json
 from typing import Dict, List, Tuple
 import matplotlib.pyplot as plt
 import matplotlib
-matplotlib.use('Agg')  # 非交互式后端
-plt.rcParams['font.sans-serif'] = ['SimHei', 'DejaVu Sans']  # 支持中文
+matplotlib.use('Agg')  # Non-interactive backend
+plt.rcParams['font.sans-serif'] = ['DejaVu Sans', 'Arial', 'Liberation Sans']
 plt.rcParams['axes.unicode_minus'] = False
 
 
@@ -307,7 +307,7 @@ def visualize_hourly_metrics(
     ]
 
     fig, axes = plt.subplots(2, 2, figsize=(16, 12))
-    fig.suptitle('逐小时预测准确性评估 - 多模型对比\n（展示预测时长1-12小时的指标变化趋势）',
+    fig.suptitle('Hourly Prediction Accuracy - Multi-Model Comparison\n(Metric trends for 1-12 hour predictions)',
                  fontsize=16, fontweight='bold')
 
     metrics_names = ['mse', 'rmse', 'mae', 'corr']
@@ -330,7 +330,7 @@ def visualize_hourly_metrics(
                    markersize=8,
                    **style)
 
-        ax.set_xlabel('预测小时（未来第N小时）', fontsize=12, fontweight='bold')
+        ax.set_xlabel('Forecast Hour (Future Hour N)', fontsize=12, fontweight='bold')
         ax.set_ylabel(metric_name.upper(), fontsize=12, fontweight='bold')
         ax.set_title(title, fontsize=13, fontweight='bold')
         ax.grid(True, alpha=0.3, linestyle='--')
@@ -363,17 +363,17 @@ def visualize_statistics(
     colors = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd']
 
     stat_types = ['average', 'best', 'worst', 'std']
-    stat_titles = ['平均状况', '最佳状况', '最差状况', '标准差']
+    stat_titles = ['Average Performance', 'Best Performance', 'Worst Performance', 'Standard Deviation']
     stat_descriptions = [
-        '各模型在12小时预测中的平均表现',
-        '各模型在12小时预测中的最佳表现',
-        '各模型在12小时预测中的最差表现',
-        '各模型在12小时预测中的标准差（波动程度）'
+        'Average performance of models across 12-hour predictions',
+        'Best performance of models across 12-hour predictions',
+        'Worst performance of models across 12-hour predictions',
+        'Standard deviation of models across 12-hour predictions (volatility)'
     ]
 
     for stat_type, stat_title, stat_desc in zip(stat_types, stat_titles, stat_descriptions):
         fig, axes = plt.subplots(2, 2, figsize=(16, 12))
-        fig.suptitle(f'逐小时预测 - {stat_title} - 多模型对比\n{stat_desc}',
+        fig.suptitle(f'Hourly Prediction - {stat_title} - Multi-Model Comparison\n{stat_desc}',
                      fontsize=16, fontweight='bold')
 
         metrics_names = ['mse', 'rmse', 'mae', 'corr']
@@ -407,7 +407,7 @@ def visualize_statistics(
                        f'{val:.4f}',
                        ha='center', va='bottom', fontsize=9, fontweight='bold')
 
-            ax.set_xlabel('模型', fontsize=12, fontweight='bold')
+            ax.set_xlabel('Model', fontsize=12, fontweight='bold')
             ax.set_ylabel(f'{title} ({stat_title})', fontsize=12, fontweight='bold')
             ax.set_title(f'{title} - {stat_title}', fontsize=13, fontweight='bold')
             ax.set_xticks(x_pos)
@@ -418,7 +418,7 @@ def visualize_statistics(
         save_path = save_dir / f'hourly_metrics_{stat_type}.png'
         plt.savefig(save_path, dpi=300, bbox_inches='tight')
         plt.close()
-        print(f"✓ 保存 {stat_title} 图表: {save_path}")
+        print(f"✓ Saved {stat_title} chart: {save_path}")
 
 
 def visualize_intensity_metrics(
@@ -448,10 +448,10 @@ def visualize_intensity_metrics(
     # 强度类别定义
     categories = ['no_rain', 'light_rain', 'moderate_rain', 'heavy_rain']
     category_labels = [
-        '无雨',
-        '小雨(<2.5mm/h)',
-        '中雨(2.5-10mm/h)',
-        '大雨(>10mm/h)'
+        'No Rain',
+        'Light Rain (<2.5mm/h)',
+        'Moderate Rain (2.5-10mm/h)',
+        'Heavy Rain (>10mm/h)'
     ]
     colors = ['#808080', '#90EE90', '#FFD700', '#FF6347']
 
@@ -467,7 +467,7 @@ def visualize_intensity_metrics(
 
     # 创建子图：1行N列，共享Y轴便于对比
     fig, axes = plt.subplots(1, n_models, figsize=(fig_width, fig_height), sharey=True)
-    fig.suptitle(f'按降水强度分类的逐小时预测准确性（指标：{metric_name.upper()}）',
+    fig.suptitle(f'Hourly Prediction Accuracy by Precipitation Intensity (Metric: {metric_name.upper()})',
                  fontsize=16, fontweight='bold', y=0.98)
 
     # 处理单模型情况（axes不是数组）
@@ -497,7 +497,7 @@ def visualize_intensity_metrics(
 
         # 子图样式
         ax.set_title(model_name.upper(), fontsize=13, fontweight='bold')
-        ax.set_xlabel('预测小时', fontsize=11, fontweight='bold')
+        ax.set_xlabel('Forecast Hour', fontsize=11, fontweight='bold')
         ax.grid(True, alpha=0.3, linestyle='--', linewidth=0.8)
         ax.set_xticks(hours)
 
@@ -512,7 +512,7 @@ def visualize_intensity_metrics(
               bbox_to_anchor=(1.0, 0.5),
               fontsize=10,
               framealpha=0.95,
-              title='降水强度',
+              title='Precipitation Intensity',
               title_fontsize=11)
 
     # 调整布局，为右侧图例留出空间
@@ -612,7 +612,7 @@ def visualize_scatter_plot(
 
     sample_offsets = [0, -5, -11]  # 相对于锚点的样本偏移
     pred_positions = [0, 5, 11]    # 预测序列中的位置（t+1, t+6, t+12）
-    pred_labels = ['提前1h预测', '提前6h预测', '提前12h预测']
+    pred_labels = ['1h lead', '6h lead', '12h lead']
     pred_colors = ['#1f77b4', '#ff7f0e', '#2ca02c']  # 蓝、橙、绿（按时间近到远）
 
     predictions_dict = {}
@@ -657,17 +657,17 @@ def visualize_scatter_plot(
 
     # 4个子图类别: 所有降水、小雨、中雨、大雨
     categories = [
-        ('all', '所有降水', lambda x: np.ones_like(x, dtype=bool)),
-        ('light', '小雨 (<2.5mm/h)', lambda x: (x >= 0.01) & (x < threshold_light)),
-        ('moderate', '中雨 (2.5-10mm/h)', lambda x: (x >= threshold_light) & (x < threshold_moderate)),
-        ('heavy', '大雨 (>10mm/h)', lambda x: (x >= threshold_moderate))
+        ('all', 'All Precipitation', lambda x: np.ones_like(x, dtype=bool)),
+        ('light', 'Light Rain (<2.5mm/h)', lambda x: (x >= 0.01) & (x < threshold_light)),
+        ('moderate', 'Moderate Rain (2.5-10mm/h)', lambda x: (x >= threshold_light) & (x < threshold_moderate)),
+        ('heavy', 'Heavy Rain (>10mm/h)', lambda x: (x >= threshold_moderate))
     ]
 
     # 为每个模型单独生成一张图
     for model_name, pred_data in predictions_dict.items():
         fig, axes = plt.subplots(2, 2, figsize=(14, 14))
-        fig.suptitle(f'{model_name.upper()} - 真实值 vs 预测值散点图\n'
-                    f'固定目标时刻T (样本{anchor_sample_idx}的t+1)，对比不同预测时长',
+        fig.suptitle(f'{model_name.upper()} - True vs Predicted Scatter Plot\n'
+                    f'Fixed target time T (sample {anchor_sample_idx} t+1), comparing different forecast lead times',
                      fontsize=16, fontweight='bold')
 
         axes = axes.flatten()
@@ -702,8 +702,8 @@ def visualize_scatter_plot(
                        'r--', linewidth=2, label='y=x', alpha=0.7)
 
             # 设置标签和标题
-            ax.set_xlabel('真实值 (目标时刻T)', fontsize=11, fontweight='bold')
-            ax.set_ylabel('预测值', fontsize=11, fontweight='bold')
+            ax.set_xlabel('True Value (Target Time T)', fontsize=11, fontweight='bold')
+            ax.set_ylabel('Predicted Value', fontsize=11, fontweight='bold')
             ax.set_title(cat_label, fontsize=12, fontweight='bold')
 
             ax.grid(True, alpha=0.3, linestyle='--')
@@ -767,7 +767,7 @@ def save_sample_predictions(
             n_cols = n_input_show + n_output
 
             fig, axes = plt.subplots(2, n_cols, figsize=(n_cols * 3, 6))
-            fig.suptitle(f'预测样例 #{saved_count + 1}', fontsize=14, fontweight='bold')
+            fig.suptitle(f'Prediction Sample #{saved_count + 1}', fontsize=14, fontweight='bold')
 
             # 显示输入序列的最后几帧
             for i in range(n_input_show):
