@@ -9,6 +9,7 @@
 """
 
 import torch
+import numpy as np
 import argparse
 import sys
 from pathlib import Path
@@ -26,9 +27,11 @@ from config import (
 from evaluation.hourly_evaluation import (
     compute_hourly_metrics,
     compute_intensity_based_metrics,
+    compute_ts_scores,
     visualize_hourly_metrics,
     visualize_statistics,
     visualize_intensity_metrics,
+    visualize_ts_scores,
     visualize_scatter_plot,
     save_sample_predictions,
     save_results
@@ -124,7 +127,7 @@ def evaluate_model(
     评估单个模型
 
     Returns:
-        (hourly_result, intensity_result, hourly_predictions, hourly_targets)
+        (hourly_result, intensity_result, ts_result, hourly_predictions, hourly_targets)
     """
     print(f"\n{'='*60}")
     print(f"评估模型: {model_name.upper()}")
@@ -135,7 +138,8 @@ def evaluate_model(
         model=model,
         test_loader=test_loader,
         device=device,
-        n_output=data_cfg['n_output']
+        n_output=data_cfg['n_output'],
+        transform=data_cfg.get('transform', 'log1p')
     )
 
     # 按降水强度分类评估
@@ -143,6 +147,13 @@ def evaluate_model(
         hourly_predictions=hourly_predictions,
         hourly_targets=hourly_targets,
         transform=data_cfg['transform']
+    )
+
+    # 计算逐小时 TS 评分
+    ts_result = compute_ts_scores(
+        hourly_predictions=hourly_predictions,
+        hourly_targets=hourly_targets,
+        transform=data_cfg.get('transform', 'log1p')
     )
 
     # 保存样例预测
@@ -153,12 +164,13 @@ def evaluate_model(
         save_dir=save_dir,
         model_name=model_name,
         n_samples=5,
-        n_output=data_cfg['n_output']
+        n_output=data_cfg['n_output'],
+        transform=data_cfg.get('transform', 'log1p')
     )
 
     print(f"\n模型 {model_name} 评估完成！")
 
-    return result, intensity_result, hourly_predictions, hourly_targets
+    return result, intensity_result, ts_result, hourly_predictions, hourly_targets
 
 
 def main():
@@ -234,6 +246,7 @@ def main():
     # 评估所有模型
     results_dict = {}
     intensity_dict = {}
+    ts_dict = {}
     models_dict = {}  # 保存模型对象供散点图使用
 
     for model_name in models_to_evaluate:
@@ -254,7 +267,7 @@ def main():
 
         # 评估模型 - 样例预测保存到统一的samples_dir
         try:
-            result, intensity_result, _, _ = evaluate_model(
+            result, intensity_result, ts_result, _, _ = evaluate_model(
                 model_name=model_name,
                 model=model,
                 test_loader=test_loader,
@@ -265,12 +278,14 @@ def main():
 
             results_dict[model_name] = result
             intensity_dict[model_name] = intensity_result
+            ts_dict[model_name] = ts_result
 
             # 保存单个模型的结果JSON到根目录
             single_result_path = eval_root / f'{model_name}_metrics.json'
             save_results(
                 results_dict={model_name: result},
                 intensity_dict={model_name: intensity_result},
+                ts_dict={model_name: ts_result},
                 save_path=str(single_result_path)
             )
 
@@ -283,6 +298,7 @@ def main():
     # 过滤掉失败的模型
     valid_results = {k: v for k, v in results_dict.items() if v is not None}
     valid_intensity = {k: v for k, v in intensity_dict.items() if k in valid_results}
+    valid_ts = {k: v for k, v in ts_dict.items() if k in valid_results}
 
     if not valid_results:
         print("\n⚠ 没有成功评估的模型！")
@@ -317,6 +333,15 @@ def main():
             n_output=data_cfg['n_output']
         )
 
+    # TS 评分折线图 - 保存到intensity_dir（同类指标放一起）
+    if valid_ts:
+        ts_save_path = intensity_dir / 'ts_score_hourly.png'
+        visualize_ts_scores(
+            ts_dict=valid_ts,
+            save_path=str(ts_save_path),
+            n_output=data_cfg['n_output']
+        )
+
     # 散点图 - 保存到scatter_dir
     if models_dict:
         valid_models = {k: v for k, v in models_dict.items() if k in valid_results}
@@ -327,7 +352,8 @@ def main():
                 device=device,
                 save_dir=str(scatter_dir),
                 sample_timestamp=args.sample_timestamp,
-                n_output=data_cfg['n_output']
+                n_output=data_cfg['n_output'],
+                transform=data_cfg.get('transform', 'log1p')
             )
 
     # 保存汇总结果到根目录
@@ -335,6 +361,7 @@ def main():
     save_results(
         results_dict=valid_results,
         intensity_dict=valid_intensity,
+        ts_dict=valid_ts,
         save_path=str(summary_path)
     )
 
@@ -350,6 +377,12 @@ def main():
             print(f"  平均 MAE:  {stats['mae']:.4f}")
             print(f"  平均 RMSE: {stats['rmse']:.4f}")
             print(f"  平均 Corr: {stats['corr']:.4f}")
+            if model_name in valid_ts:
+                ts = valid_ts[model_name]
+                for cat in ['light_rain', 'moderate_rain', 'heavy_rain', 'storm_rain']:
+                    vals = [v for k, v in ts[cat].items() if k != 'mean' and not np.isnan(v)]
+                    mean_ts = np.mean(vals) if vals else float('nan')
+                    print(f"  平均 TS ({cat}): {mean_ts:.4f}")
 
     print(f"\n所有结果已保存到: {eval_root}")
     print("\n文件组织结构:")

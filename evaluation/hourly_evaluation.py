@@ -42,19 +42,21 @@ def compute_hourly_metrics(
     model,
     test_loader,
     device: torch.device,
-    n_output: int = 12
+    n_output: int = 12,
+    transform: str = 'log1p'
 ) -> Tuple[Dict, List[torch.Tensor], List[torch.Tensor]]:
     """
-    在测试集上计算每个小时的预测指标
+    在测试集上计算每个小时的预测指标（在物理量空间评估）
 
     Args:
         model: 训练好的模型
         test_loader: 测试数据加载器
         device: 计算设备
         n_output: 输出时间步数（默认12小时）
+        transform: 数据变换方式，用于逆变换还原物理量（mm/h）
 
     Returns:
-        包含逐小时指标的字典
+        包含逐小时指标的字典（指标基于还原后的 mm/h 值计算）
     """
     model.eval()
 
@@ -82,13 +84,28 @@ def compute_hourly_metrics(
         hourly_predictions_tensor.append(torch.cat(hourly_predictions[hour], dim=0))
         hourly_targets_tensor.append(torch.cat(hourly_targets[hour], dim=0))
 
+    def inverse_transform(x: torch.Tensor) -> torch.Tensor:
+        """逆变换，还原为 mm/h 物理量"""
+        if transform == 'log1p':
+            # log1p(data_m * 1000) -> expm1 -> mm
+            return torch.clamp(torch.expm1(x), min=0.0)
+        elif transform == 'minmax':
+            # minmax 没有全局 min/max 信息，只能原样返回并给出警告
+            return x
+        elif transform == 'standard':
+            # standard 同上
+            return x
+        else:
+            return x
+
     # 计算每个小时的指标
-    print("\n计算逐小时指标...")
+    print("\n计算逐小时指标（物理量空间，单位 mm/h）...")
     hourly_metrics = {}
 
     for hour in range(n_output):
-        pred = hourly_predictions_tensor[hour]
-        target = hourly_targets_tensor[hour]
+        # 逆变换还原为物理量（mm/h）
+        pred = inverse_transform(hourly_predictions_tensor[hour])
+        target = inverse_transform(hourly_targets_tensor[hour])
 
         # 计算基本指标
         mse = torch.mean((pred - target) ** 2).item()
@@ -163,81 +180,75 @@ def compute_intensity_based_metrics(
     transform: str = 'log1p'
 ) -> Dict:
     """
-    按降水强度分类评估
+    按降水强度分类评估（在物理量空间评估，单位 mm/h）
+
+    数据先逆变换还原为 mm/h，再按中国气象局标准划分强度类别。
 
     Args:
-        hourly_predictions: 每小时的预测列表
-        hourly_targets: 每小时的真实值列表
-        transform: 数据变换类型
+        hourly_predictions: 每小时的预测列表（变换域）
+        hourly_targets: 每小时的真实值列表（变换域）
+        transform: 数据变换类型，用于逆变换
 
     Returns:
-        按强度分类的指标字典
+        按强度分类的指标字典（指标基于 mm/h 物理量计算）
     """
-    print("\n按降水强度分类评估...")
+    print("\n按降水强度分类评估（物理量空间，单位 mm/h）...")
 
     n_output = len(hourly_predictions)
 
     # ============================================================
-    # 降水强度分类标准（参考中国气象局标准）
+    # 降水强度分类标准（参考中国气象局标准，GB/T 28592-2012）
+    # 本评估简化为5类（均基于还原后的 mm/h 值）：
+    #   - 无雨：  < 0.01 mm/h
+    #   - 小雨：  0.01 ~ 2.5 mm/h
+    #   - 中雨：  2.5 ~ 10 mm/h
+    #   - 大雨：  10 ~ 20 mm/h
+    #   - 暴雨：  >= 20 mm/h（含暴雨、大暴雨、特大暴雨）
     # ============================================================
-    # 数据说明：
-    #   - 原始数据单位：米(m)
-    #   - log1p变换：log1p(data_m * 1000) 将米转为毫米后变换
-    #
-    # 中国气象局降水强度标准（小时降水量）：
-    #   - 小雨：  1小时降水量 < 2.5 mm
-    #   - 中雨：  1小时降水量 2.5-10 mm
-    #   - 大雨：  1小时降水量 10-25 mm
-    #   - 暴雨：  1小时降水量 25-50 mm
-    #   - 大暴雨：1小时降水量 50-100 mm
-    #   - 特大暴雨：1小时降水量 > 100 mm
-    #
-    # 本评估分类（简化为4类）：
-    #   - 无雨：  < 0.01 (变换后)
-    #   - 小雨：  0.01 到 log1p(2.5) ≈ 1.253
-    #   - 中雨：  log1p(2.5) 到 log1p(10) ≈ 2.398
-    #   - 大雨：  > log1p(10) ≈ 2.398 (包含大雨及以上)
-    # ============================================================
+    threshold_no_rain  = 0.01   # mm/h
+    threshold_light    = 2.5    # mm/h
+    threshold_moderate = 10.0   # mm/h
+    threshold_heavy    = 20.0   # mm/h
 
-    if transform == 'log1p':
-        # log1p变换后的阈值
-        # 数据变换：log1p(原始m值 * 1000)
-        # 所以阈值：log1p(毫米数)，例如 2.5mm → log1p(2.5) ≈ 1.253
-        threshold_light = np.log1p(2.5)      # ≈ 1.253
-        threshold_moderate = np.log1p(10)    # ≈ 2.398
-        print(f"  使用 log1p 变换阈值:")
-        print(f"    小雨阈值: log1p(2.5) = {threshold_light:.3f}")
-        print(f"    中雨阈值: log1p(10) = {threshold_moderate:.3f}")
-    else:
-        # 如果没有变换，直接使用原始阈值（单位：m）
-        threshold_light = 2.5 / 1000    # 转为米
-        threshold_moderate = 10.0 / 1000
-        print(f"  使用原始数据阈值（单位：m）:")
-        print(f"    小雨阈值: {threshold_light:.6f} m")
-        print(f"    中雨阈值: {threshold_moderate:.6f} m")
+    print(f"  降水强度阈值（物理量，单位 mm/h）:")
+    print(f"    无雨阈值:   < {threshold_no_rain} mm/h")
+    print(f"    小雨阈值:   {threshold_no_rain} ~ {threshold_light} mm/h")
+    print(f"    中雨阈值:   {threshold_light} ~ {threshold_moderate} mm/h")
+    print(f"    大雨阈值:   {threshold_moderate} ~ {threshold_heavy} mm/h")
+    print(f"    暴雨阈值:   >= {threshold_heavy} mm/h")
+
+    def inverse_transform(x: torch.Tensor) -> torch.Tensor:
+        """逆变换，还原为 mm/h 物理量"""
+        if transform == 'log1p':
+            return torch.clamp(torch.expm1(x), min=0.0)
+        else:
+            return x
 
     intensity_metrics = {
-        'light_rain': {},      # 小雨
-        'moderate_rain': {},   # 中雨
-        'heavy_rain': {},      # 大雨
-        'no_rain': {}          # 无雨
+        'no_rain': {},       # 无雨
+        'light_rain': {},    # 小雨
+        'moderate_rain': {}, # 中雨
+        'heavy_rain': {},    # 大雨
+        'storm_rain': {},    # 暴雨
     }
 
     for hour in range(n_output):
-        pred = hourly_predictions[hour]
-        target = hourly_targets[hour]
+        pred   = inverse_transform(hourly_predictions[hour])
+        target = inverse_transform(hourly_targets[hour])
 
-        # 分类掩码
-        no_rain_mask = target < 0.01  # 基本无降水
-        light_rain_mask = (target >= 0.01) & (target < threshold_light)
-        moderate_rain_mask = (target >= threshold_light) & (target < threshold_moderate)
-        heavy_rain_mask = target >= threshold_moderate
+        # 分类掩码（基于物理量 mm/h）
+        no_rain_mask       = target < threshold_no_rain
+        light_rain_mask    = (target >= threshold_no_rain)  & (target < threshold_light)
+        moderate_rain_mask = (target >= threshold_light)    & (target < threshold_moderate)
+        heavy_rain_mask    = (target >= threshold_moderate) & (target < threshold_heavy)
+        storm_rain_mask    = target >= threshold_heavy
 
         for category, mask in [
-            ('no_rain', no_rain_mask),
-            ('light_rain', light_rain_mask),
+            ('no_rain',       no_rain_mask),
+            ('light_rain',    light_rain_mask),
             ('moderate_rain', moderate_rain_mask),
-            ('heavy_rain', heavy_rain_mask)
+            ('heavy_rain',    heavy_rain_mask),
+            ('storm_rain',    storm_rain_mask),
         ]:
             if mask.sum() > 0:
                 pred_cat = pred[mask]
@@ -278,6 +289,167 @@ def compute_intensity_based_metrics(
                 }
 
     return intensity_metrics
+
+
+def compute_ts_scores(
+    hourly_predictions: List[torch.Tensor],
+    hourly_targets: List[torch.Tensor],
+    transform: str = 'log1p'
+) -> Dict:
+    """
+    计算逐小时 TS（Threat Score / Critical Success Index）评分
+
+    TS = hits / (hits + misses + false_alarms)
+
+    按降水强度分4个阈值等级（物理量空间，单位 mm/h）：
+      - 小雨：>= 0.01 mm/h
+      - 中雨：>= 2.5  mm/h
+      - 大雨：>= 10.0 mm/h
+      - 暴雨：>= 20.0 mm/h
+
+    Args:
+        hourly_predictions: 每小时的预测列表（变换域）
+        hourly_targets:     每小时的真实值列表（变换域）
+        transform:          数据变换方式，用于逆变换
+
+    Returns:
+        {
+          'light_rain':    {'hour_1': ts, ..., 'mean': mean_ts},   # >= 0.01 mm/h
+          'moderate_rain': {'hour_1': ts, ..., 'mean': mean_ts},   # >= 2.5  mm/h
+          'heavy_rain':    {'hour_1': ts, ..., 'mean': mean_ts},   # >= 10.0 mm/h
+          'storm_rain':    {'hour_1': ts, ..., 'mean': mean_ts},   # >= 20.0 mm/h
+        }
+    """
+    print("\n计算逐小时 TS 评分（物理量空间，单位 mm/h）...")
+
+    def inverse_transform(x: torch.Tensor) -> torch.Tensor:
+        if transform == 'log1p':
+            return torch.clamp(torch.expm1(x), min=0.0)
+        return x
+
+    # 降水事件判定阈值（mm/h）
+    thresholds = {
+        'light_rain':    0.01,   # 小雨：有降水
+        'moderate_rain': 2.5,    # 中雨
+        'heavy_rain':    10.0,   # 大雨
+        'storm_rain':    20.0,   # 暴雨
+    }
+
+    n_output = len(hourly_predictions)
+    ts_scores: Dict[str, Dict[str, float]] = {cat: {} for cat in thresholds}
+
+    for hour in range(n_output):
+        pred   = inverse_transform(hourly_predictions[hour])
+        target = inverse_transform(hourly_targets[hour])
+
+        hour_key = f'hour_{hour + 1}'
+
+        for cat, thr in thresholds.items():
+            pred_event   = pred   >= thr
+            target_event = target >= thr
+
+            hits         = (pred_event  &  target_event).sum().item()
+            misses       = (~pred_event &  target_event).sum().item()
+            false_alarms = (pred_event  & ~target_event).sum().item()
+
+            denominator = hits + misses + false_alarms
+            ts = hits / denominator if denominator > 0 else float('nan')
+
+            ts_scores[cat][hour_key] = ts
+
+    # 计算各强度等级平均 TS 并写入返回结果
+    print(f"\n  {'等级':<15s} {'阈值':>10s}   {'平均 TS':>10s}")
+    print(f"  {'-'*40}")
+    for cat, thr in thresholds.items():
+        valid_vals = [v for v in ts_scores[cat].values() if not np.isnan(v)]
+        mean_ts = float(np.mean(valid_vals)) if valid_vals else float('nan')
+        ts_scores[cat]['mean'] = mean_ts
+        label = f">= {thr:.2f} mm/h"
+        print(f"  {cat:<15s} {label:>12s}   {mean_ts:>10.4f}")
+
+    return ts_scores
+
+
+def visualize_ts_scores(
+    ts_dict: Dict[str, Dict],
+    save_path: str,
+    n_output: int = 12
+):
+    """
+    绘制各模型逐小时 TS 评分折线图（多模型对比，每个强度等级一个子图）
+
+    Args:
+        ts_dict:   {model_name: ts_scores}，ts_scores 由 compute_ts_scores 返回
+        save_path: 图片保存路径
+        n_output:  预报时长（小时数）
+    """
+    print("\n生成 TS 评分折线图...")
+
+    if not ts_dict:
+        print("⚠ 没有可用的 TS 数据，跳过生成")
+        return
+
+    hours = list(range(1, n_output + 1))
+
+    categories = ['light_rain', 'moderate_rain', 'heavy_rain', 'storm_rain']
+    cat_titles = [
+        'Light Rain TS  (≥ 0.01 mm/h)',
+        'Moderate Rain TS  (≥ 2.5 mm/h)',
+        'Heavy Rain TS  (≥ 10.0 mm/h)',
+        'Storm Rain TS  (≥ 20.0 mm/h)',
+    ]
+
+    # 不同模型的线型 / 颜色 / 标记
+    styles = [
+        {'color': '#1f77b4', 'linestyle': '-',  'marker': 'o'},
+        {'color': '#ff7f0e', 'linestyle': '--', 'marker': 's'},
+        {'color': '#2ca02c', 'linestyle': '-.', 'marker': '^'},
+        {'color': '#d62728', 'linestyle': ':',  'marker': 'D'},
+        {'color': '#9467bd', 'linestyle': '-',  'marker': 'v'},
+    ]
+
+    fig, axes = plt.subplots(1, 4, figsize=(24, 5), sharey=False)
+    fig.suptitle(
+        'Hourly TS Score (Threat Score) - Multi-Model Comparison\n'
+        'TS = hits / (hits + misses + false_alarms)',
+        fontsize=15, fontweight='bold'
+    )
+
+    for col, (cat, title) in enumerate(zip(categories, cat_titles)):
+        ax = axes[col]
+
+        for model_idx, (model_name, ts_scores) in enumerate(ts_dict.items()):
+            if ts_scores is None:
+                continue
+
+            values = [ts_scores[cat].get(f'hour_{h}', float('nan')) for h in hours]
+            mean_ts = ts_scores[cat].get('mean', float('nan'))
+            style  = styles[model_idx % len(styles)]
+
+            # 图例中显示模型名 + 平均 TS
+            mean_str = f'{mean_ts:.3f}' if not np.isnan(mean_ts) else 'N/A'
+            label = f'{model_name}  (avg={mean_str})'
+
+            ax.plot(
+                hours, values,
+                label=label,
+                linewidth=2.5,
+                markersize=7,
+                **style
+            )
+
+        ax.set_title(title, fontsize=12, fontweight='bold')
+        ax.set_xlabel('Forecast Hour', fontsize=11, fontweight='bold')
+        ax.set_ylabel('TS Score', fontsize=11, fontweight='bold')
+        ax.set_ylim(0, 1)
+        ax.set_xticks(hours)
+        ax.grid(True, alpha=0.3, linestyle='--')
+        ax.legend(loc='best', fontsize=9, framealpha=0.9)
+
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=300, bbox_inches='tight')
+    plt.close()
+    print(f"✓ 保存 TS 评分图表: {save_path}")
 
 
 def visualize_hourly_metrics(
@@ -446,14 +618,15 @@ def visualize_intensity_metrics(
     hours = list(range(1, n_output + 1))
 
     # 强度类别定义
-    categories = ['no_rain', 'light_rain', 'moderate_rain', 'heavy_rain']
+    categories = ['no_rain', 'light_rain', 'moderate_rain', 'heavy_rain', 'storm_rain']
     category_labels = [
-        'No Rain',
-        'Light Rain (<2.5mm/h)',
-        'Moderate Rain (2.5-10mm/h)',
-        'Heavy Rain (>10mm/h)'
+        'No Rain (<0.01mm/h)',
+        'Light Rain (0.01~2.5mm/h)',
+        'Moderate Rain (2.5~10mm/h)',
+        'Heavy Rain (10~20mm/h)',
+        'Storm Rain (>=20mm/h)',
     ]
-    colors = ['#808080', '#90EE90', '#FFD700', '#FF6347']
+    colors = ['#808080', '#90EE90', '#FFD700', '#FF6347', '#9B59B6']
 
     # 默认展示Correlation指标（相关系数，反映预测一致性）
     metric_name = 'corr'
@@ -528,10 +701,11 @@ def visualize_scatter_plot(
     device: torch.device,
     save_dir: str,
     sample_timestamp: str = '2020070723',
-    n_output: int = 12
+    n_output: int = 12,
+    transform: str = 'log1p'
 ):
     """
-    为每个模型单独生成真实值vs预测值的散点图
+    为每个模型单独生成真实值vs预测值的散点图（物理量空间，单位 mm/h）
     使用滑动窗口逻辑：固定目标时刻t，对比t-1、t-6、t-12时刻对t的预测
 
     Args:
@@ -541,12 +715,19 @@ def visualize_scatter_plot(
         save_dir: 保存目录（每个模型一个文件）
         sample_timestamp: 样本时间戳 (格式: YYYYMMDDHH)
         n_output: 输出时间步数
+        transform: 数据变换方式，用于逆变换还原为 mm/h
     """
-    print(f"\n生成散点图 (使用滑动窗口逻辑)...")
+    print(f"\n生成散点图 (使用滑动窗口逻辑，物理量空间 mm/h)...")
 
-    # 定义降水强度阈值（log1p变换后）
-    threshold_light = np.log1p(2.5)      # 小雨阈值
-    threshold_moderate = np.log1p(10)    # 中雨阈值
+    def inverse_transform_np(x: np.ndarray) -> np.ndarray:
+        """逆变换，还原为 mm/h 物理量"""
+        if transform == 'log1p':
+            return np.clip(np.expm1(x), 0.0, None)
+        return x
+
+    # 降水强度阈值（物理量，单位 mm/h）
+    threshold_light = 2.5       # mm/h
+    threshold_moderate = 10.0   # mm/h
 
     print(f"  从测试集收集样本...")
 
@@ -593,8 +774,10 @@ def visualize_scatter_plot(
     print(f"  已收集需要的{len(collected_samples)}个样本")
 
     # 获取锚点样本的真实值（该样本的输入最后时刻后的第一个预测时刻）
-    # 这代表时刻 T
-    true_anchor = collected_samples[anchor_sample_idx]['target'][0, 0, 0].numpy().flatten()  # (H*W,)
+    # 这代表时刻 T，逆变换还原为 mm/h
+    true_anchor = inverse_transform_np(
+        collected_samples[anchor_sample_idx]['target'][0, 0, 0].numpy().flatten()
+    )  # (H*W,)，单位 mm/h
 
     print(f"  锚点样本索引: {anchor_sample_idx}")
     print(f"  目标时刻: T (样本{anchor_sample_idx}的第1个预测时刻)")
@@ -643,8 +826,10 @@ def visualize_scatter_plot(
                 # 模型预测
                 output = model(input_sample)
 
-                # 提取对应位置的预测（对应到目标时刻T）
-                pred_at_t = output[0, pred_pos, 0].cpu().numpy().flatten()  # (H*W,)
+                # 提取对应位置的预测（对应到目标时刻T），逆变换还原为 mm/h
+                pred_at_t = inverse_transform_np(
+                    output[0, pred_pos, 0].cpu().numpy().flatten()
+                )  # (H*W,)，单位 mm/h
 
                 predictions_dict[model_name]['preds'].append(pred_at_t)
                 predictions_dict[model_name]['valid'].append(True)
@@ -702,8 +887,8 @@ def visualize_scatter_plot(
                        'r--', linewidth=2, label='y=x', alpha=0.7)
 
             # 设置标签和标题
-            ax.set_xlabel('True Value (Target Time T)', fontsize=11, fontweight='bold')
-            ax.set_ylabel('Predicted Value', fontsize=11, fontweight='bold')
+            ax.set_xlabel('True Value (mm/h)', fontsize=11, fontweight='bold')
+            ax.set_ylabel('Predicted Value (mm/h)', fontsize=11, fontweight='bold')
             ax.set_title(cat_label, fontsize=12, fontweight='bold')
 
             ax.grid(True, alpha=0.3, linestyle='--')
@@ -726,10 +911,11 @@ def save_sample_predictions(
     save_dir: Path,
     model_name: str,
     n_samples: int = 5,
-    n_output: int = 12
+    n_output: int = 12,
+    transform: str = 'log1p'
 ):
     """
-    保存样例预测的可视化
+    保存样例预测的可视化（图像以物理量 mm/h 显示）
 
     Args:
         model: 训练好的模型
@@ -739,8 +925,14 @@ def save_sample_predictions(
         model_name: 模型名称
         n_samples: 保存的样例数量
         n_output: 输出时间步数
+        transform: 数据变换方式，用于逆变换还原为 mm/h
     """
     print(f"\n保存 {n_samples} 个预测样例...")
+
+    def inverse_transform_np(x: np.ndarray) -> np.ndarray:
+        if transform == 'log1p':
+            return np.clip(np.expm1(x), 0.0, None)
+        return x
 
     model.eval()
     # 直接使用提供的目录，按模型名创建子目录
@@ -757,22 +949,22 @@ def save_sample_predictions(
             targets = targets.to(device)
             outputs = model(inputs)
 
-            # 只保存batch中的第一个样本
-            input_seq = inputs[0].cpu()      # (n_input, C, H, W)
-            target_seq = targets[0].cpu()    # (n_output, C, H, W)
-            output_seq = outputs[0].cpu()    # (n_output, C, H, W)
+            # 只保存batch中的第一个样本，逆变换还原为 mm/h
+            input_seq = inverse_transform_np(inputs[0].cpu().numpy())    # (n_input, C, H, W)
+            target_seq = inverse_transform_np(targets[0].cpu().numpy())  # (n_output, C, H, W)
+            output_seq = inverse_transform_np(outputs[0].cpu().numpy())  # (n_output, C, H, W)
 
             # 创建大图：显示输入序列最后3帧 + 所有输出帧（真实和预测）
             n_input_show = min(3, input_seq.shape[0])
             n_cols = n_input_show + n_output
 
             fig, axes = plt.subplots(2, n_cols, figsize=(n_cols * 3, 6))
-            fig.suptitle(f'Prediction Sample #{saved_count + 1}', fontsize=14, fontweight='bold')
+            fig.suptitle(f'Prediction Sample #{saved_count + 1} (mm/h)', fontsize=14, fontweight='bold')
 
             # 显示输入序列的最后几帧
             for i in range(n_input_show):
                 idx = input_seq.shape[0] - n_input_show + i
-                frame = input_seq[idx, 0].numpy()  # 只显示第一个通道
+                frame = input_seq[idx, 0]  # 只显示第一个通道
 
                 axes[0, i].imshow(frame, cmap='viridis', vmin=0, vmax=frame.max())
                 axes[0, i].set_title(f'Input t-{n_input_show - i}', fontsize=10)
@@ -784,13 +976,13 @@ def save_sample_predictions(
                 col = n_input_show + t
 
                 # 真实值
-                target_frame = target_seq[t, 0].numpy()
+                target_frame = target_seq[t, 0]
                 axes[0, col].imshow(target_frame, cmap='viridis', vmin=0, vmax=target_frame.max())
                 axes[0, col].set_title(f'True t+{t+1}', fontsize=10)
                 axes[0, col].axis('off')
 
                 # 预测值
-                output_frame = output_seq[t, 0].numpy()
+                output_frame = output_seq[t, 0]
                 axes[1, col].imshow(output_frame, cmap='viridis', vmin=0, vmax=output_frame.max())
                 axes[1, col].set_title(f'Pred t+{t+1}', fontsize=10)
                 axes[1, col].axis('off')
@@ -808,15 +1000,17 @@ def save_sample_predictions(
 def save_results(
     results_dict: Dict[str, Dict],
     intensity_dict: Dict[str, Dict],
-    save_path: str
+    save_path: str,
+    ts_dict: Dict[str, Dict] = None
 ):
     """
     保存评估结果到JSON文件
 
     Args:
-        results_dict: {model_name: metrics_data}
+        results_dict:   {model_name: metrics_data}
         intensity_dict: {model_name: intensity_metrics}
-        save_path: 保存路径
+        save_path:      保存路径
+        ts_dict:        {model_name: ts_scores}，可选
     """
     output = {
         'models': {},
@@ -835,6 +1029,9 @@ def save_results(
 
             if model_name in intensity_dict:
                 output['models'][model_name]['intensity_metrics'] = intensity_dict[model_name]
+
+            if ts_dict and model_name in ts_dict:
+                output['models'][model_name]['ts_scores'] = ts_dict[model_name]
 
     with open(save_path, 'w', encoding='utf-8') as f:
         json.dump(output, f, indent=4, ensure_ascii=False)
